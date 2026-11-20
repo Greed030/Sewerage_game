@@ -142,6 +142,7 @@ namespace Sewer
                 if (autoRun && m.sqrMagnitude < 0.01f) m = Vector2.up;   // debug: keep running to inspect the run cycle
                 if (kb.f8Key.wasPressedThisFrame) DebugJump();
                 if (kb.f9Key.wasPressedThisFrame) DebugDoor();
+                if (kb.f10Key.wasPressedThisFrame) DebugLineup();
                 Vector3 f = Cam ? Vector3.ProjectOnPlane(Cam.forward, Vector3.up).normalized : transform.forward;
                 Vector3 r = Vector3.Cross(Vector3.up, f);
                 move = Vector3.ClampMagnitude(f * m.y + r * m.x, 1f);
@@ -410,6 +411,23 @@ namespace Sewer
                 }
             }
             SewerGame.Instance.Shake(0.35f);
+        }
+
+        static GameObject lineup;
+        /// <summary>Debug (F10): all four characters standing in a row in front of you, facing the camera.</summary>
+        void DebugLineup()
+        {
+            if (lineup) { Destroy(lineup); return; }
+            lineup = new GameObject("Lineup");
+            Vector3 fwd = Cam ? Vector3.ProjectOnPlane(Cam.forward, Vector3.up).normalized : transform.forward;
+            Vector3 right = Vector3.Cross(Vector3.up, fwd);
+            for (int i = 0; i < Roster.All.Length; i++)
+            {
+                var root = new GameObject(Roster.All[i].Name).transform;
+                root.SetParent(lineup.transform, false);
+                root.SetPositionAndRotation(transform.position + fwd * 3.2f + right * (i - 1.5f) * 1.3f, Quaternion.LookRotation(-fwd));
+                Roster.SpawnModel(Roster.All[i], root);
+            }
         }
 
         void StartRoll(Vector3 move)

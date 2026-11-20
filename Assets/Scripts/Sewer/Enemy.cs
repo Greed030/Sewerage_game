@@ -829,36 +829,130 @@ namespace Sewer
             }
         }
 
+        // worm tail: segments follow the head's path (like a real snake) and are kept inside the room
+        Transform tailRoot; readonly List<Vector3> path = new(); float segSpacing, visScale0; float[] segSize;
+
         void BuildWorm(float s, Color color)
         {
-            var skin = Mat.Get(color, 0.5f);
-            var ring = Mat.Get(color * 0.6f, 0.4f);
+            NewVisual(s); visScale0 = s;
+            var skin = Mat.Get(color, 0.8f);
+            var ring = Mat.Get(color * 0.55f, 0.6f);
+            var belly = Mat.Get(Color.Lerp(color, Mat.Hex("#FFE2C6"), 0.55f), 0.6f);
             var mouth = Mat.Get(Mat.Hex("#2A0A1A"), 0.2f);
-            var tooth = Mat.Get(Mat.Hex("#F4EED8"), 0.5f);
-            var eye = Mat.Get(Color.white, 0.6f, new Color(1f, 0.85f, 0.2f));
-            visual = new GameObject("Visual").transform; visual.SetParent(transform, false); visual.localScale = Vector3.one * s;
-            const int n = 7;
-            segments = new Transform[n]; segment0 = new Vector3[n];
-            for (int k = n - 1; k >= 1; k--)
+            var gum = Mat.Get(Mat.Hex("#C2405E"), 0.5f);
+            var tooth = Mat.Get(Mat.Hex("#F4EED8"), 0.6f);
+            var eye = Mat.Get(Mat.Hex("#FFE14A"), 0.9f, new Color(1f, 0.8f, 0.1f) * 0.9f);
+            var black = Mat.Get(Mat.Hex("#140C10"), 0.3f);
+            var bristle = Mat.Get(color * 0.3f, 0.3f);
+            var slime = Mat.Get(Mat.Hex("#B6FF3C"), 0.9f, Mat.Hex("#7CFF3A") * 0.5f);
+            // ---- head
+            body = Pivot(visual, "Body", new Vector3(0, 0.95f, 0.15f));
+            P(PrimitiveType.Sphere, body, "Head", Vector3.zero, new Vector3(1.25f, 1.3f, 1.2f), skin);
+            P(PrimitiveType.Sphere, body, "Collar", new Vector3(0, -0.04f, -0.38f), new Vector3(1.36f, 1.26f, 0.45f), ring);
+            P(PrimitiveType.Sphere, body, "Chin", new Vector3(0, -0.42f, 0.15f), new Vector3(0.95f, 0.45f, 0.9f), belly);
+            P(PrimitiveType.Sphere, body, "Lip", new Vector3(0, -0.02f, 0.5f), new Vector3(0.95f, 0.95f, 0.3f), gum);
+            P(PrimitiveType.Sphere, body, "Mouth", new Vector3(0, -0.02f, 0.57f), new Vector3(0.74f, 0.74f, 0.2f), mouth);
+            for (int ri = 0; ri < 3; ri++)   // three rings of teeth, each deeper in the throat
             {
-                float sz = 0.95f - k * 0.07f;
-                var seg = Geo.Prim(PrimitiveType.Sphere, visual, "Segment", new Vector3(0, 0.45f + (n - k) * 0.03f, -k * 0.55f), new Vector3(sz, sz * 0.9f, sz), skin).transform;
-                Geo.Prim(PrimitiveType.Sphere, seg, "Band", Vector3.zero, new Vector3(1.04f, 0.3f, 1.04f), ring);
-                segments[k] = seg; segment0[k] = seg.localPosition;
+                int n = 12 - ri * 2; float rr = 0.36f - ri * 0.08f, z = 0.62f - ri * 0.08f;
+                for (int k = 0; k < n; k++)
+                {
+                    float a = (k + ri * 0.5f) * Mathf.PI * 2f / n;
+                    var t = P(PrimitiveType.Capsule, body, "Tooth", new Vector3(Mathf.Cos(a) * rr, -0.02f + Mathf.Sin(a) * rr, z), new Vector3(0.06f, 0.09f - ri * 0.015f, 0.06f), tooth).transform;
+                    t.localRotation = Quaternion.FromToRotation(Vector3.up, new Vector3(-Mathf.Cos(a), -Mathf.Sin(a), 0.5f));
+                }
             }
-            body = new GameObject("Body").transform; body.SetParent(visual, false); body.localPosition = new Vector3(0, 0.95f, 0.15f);
-            Geo.Prim(PrimitiveType.Sphere, body, "Head", Vector3.zero, new Vector3(1.15f, 1.2f, 1.1f), skin);
-            Geo.Prim(PrimitiveType.Sphere, body, "Mouth", new Vector3(0, -0.05f, 0.45f), new Vector3(0.7f, 0.7f, 0.35f), mouth);
-            for (int k = 0; k < 10; k++)
+            for (int sd = -1; sd <= 1; sd += 2)
             {
-                float a = k * 36f * Mathf.Deg2Rad;
-                Geo.Prim(PrimitiveType.Cube, body, "Tooth", new Vector3(Mathf.Cos(a) * 0.3f, -0.05f + Mathf.Sin(a) * 0.3f, 0.6f), new Vector3(0.07f, 0.07f, 0.14f), tooth)
-                    .transform.localRotation = Quaternion.Euler(0, 0, k * 36f);
+                P(PrimitiveType.Sphere, body, "Brow", new Vector3(0.36f * sd, 0.55f, 0.32f), new Vector3(0.36f, 0.16f, 0.3f), ring, new Vector3(0, 0, -20f * sd));
+                P(PrimitiveType.Sphere, body, "Eye", new Vector3(0.36f * sd, 0.42f, 0.4f), Vector3.one * 0.26f, eye);
+                P(PrimitiveType.Sphere, body, "Pupil", new Vector3(0.36f * sd, 0.42f, 0.52f), new Vector3(0.06f, 0.18f, 0.05f), black);
+                P(PrimitiveType.Sphere, body, "EyeSmall", new Vector3(0.16f * sd, 0.62f, 0.32f), Vector3.one * 0.12f, eye);
+                var feeler = Pivot(body, "Feeler", new Vector3(0.22f * sd, 0.58f, 0.15f), new Vector3(-35f, 25f * sd, 0));
+                Bone(feeler, "FeelerStalk", Vector3.zero, new Vector3(0, 0.15f, 0.55f), 0.06f, ring);
+                P(PrimitiveType.Sphere, feeler, "FeelerTip", new Vector3(0, 0.15f, 0.58f), Vector3.one * 0.1f, slime);
+                wiggles.Add((feeler, feeler.localRotation, sd * 1.7f));
             }
-            for (int sd = -1; sd <= 1; sd += 2) Geo.Prim(PrimitiveType.Sphere, body, "Eye", new Vector3(0.33f * sd, 0.38f, 0.32f), Vector3.one * 0.2f, eye);
-            segments[0] = body; segment0[0] = body.localPosition;
+            P(PrimitiveType.Capsule, body, "Drool", new Vector3(0.18f, -0.42f, 0.56f), new Vector3(0.06f, 0.14f, 0.06f), slime);
+            P(PrimitiveType.Sphere, body, "DroolDrop", new Vector3(0.18f, -0.58f, 0.56f), Vector3.one * 0.1f, slime);
             bodyScale0 = body.localScale;
+
+            // ---- tail (world-space, follows the head's path)
+            tailRoot = new GameObject("Tail").transform; tailRoot.SetParent(transform, false);
+            const int segs = 9;
+            segments = new Transform[segs]; segSize = new float[segs];
+            segments[0] = body;
+            for (int k = 1; k < segs; k++)
+            {
+                float sz = (1.05f - k * 0.075f) * s;
+                var seg = new GameObject("Segment").transform; seg.SetParent(tailRoot, false); seg.localScale = Vector3.one * sz;
+                P(PrimitiveType.Sphere, seg, "Flesh", Vector3.zero, new Vector3(1f, 0.92f, 1.1f), skin);
+                P(PrimitiveType.Sphere, seg, "Band", new Vector3(0, 0.02f, 0.3f), new Vector3(1.05f, 0.97f, 0.22f), ring);
+                P(PrimitiveType.Sphere, seg, "Belly", new Vector3(0, -0.3f, 0), new Vector3(0.82f, 0.4f, 1.0f), belly);
+                P(PrimitiveType.Sphere, seg, "Shine", new Vector3(0.12f, 0.36f, 0.05f), new Vector3(0.28f, 0.1f, 0.4f), Mat.Get(Color.Lerp(color, Color.white, 0.6f), 0.95f));
+                foreach (var (x, y) in new[] { (0f, 0.45f), (0.38f, 0.3f), (-0.38f, 0.3f) })
+                    Bone(seg, "Bristle", new Vector3(x, y, 0), new Vector3(x * 1.4f, y + 0.22f, -0.25f), 0.035f, bristle);
+                if (k == segs - 1) Bone(seg, "Stinger", new Vector3(0, 0, -0.4f), new Vector3(0, 0.25f, -1.2f), 0.18f, ring);
+                segments[k] = seg; segSize[k] = sz;
+            }
+            segSpacing = 0.6f * s;
+            Vector3 head0 = body.position;
+            path.Clear(); path.Add(head0); path.Add(head0 - transform.forward * segSpacing * (segs + 2));
+            UpdateTail();
         }
+
+        Vector3 PointAlong(float d)
+        {
+            for (int i = 0; i < path.Count - 1; i++)
+            {
+                float l = Vector3.Distance(path[i], path[i + 1]);
+                if (d <= l) return Vector3.Lerp(path[i], path[i + 1], l > 1e-4f ? d / l : 0);
+                d -= l;
+            }
+            Vector3 last = path[path.Count - 1];
+            Vector3 dir = path.Count > 1 ? (last - path[path.Count - 2]).normalized : -transform.forward;
+            return last + dir * d;
+        }
+
+        void UpdateTail()
+        {
+            if (!tailRoot || !body) return;
+            Vector3 head = body.position; head.y = transform.position.y;
+            if (path.Count == 0 || (head - path[0]).sqrMagnitude > 0.0025f) path.Insert(0, head);
+            else path[0] = head;
+            float need = segSpacing * (segments.Length + 2), acc = 0;
+            for (int i = 1; i < path.Count; i++)
+            {
+                acc += Vector3.Distance(path[i - 1], path[i]);
+                if (acc > need) { path.RemoveRange(i + 1 < path.Count ? i + 1 : path.Count, path.Count - (i + 1 < path.Count ? i + 1 : path.Count)); break; }
+            }
+            float sc = visual ? visual.localScale.x / Mathf.Max(0.01f, visScale0) : 1f;
+            float sink = visual ? visual.localPosition.y : 0;
+            Vector3 prev = head;
+            for (int k = 1; k < segments.Length; k++)
+            {
+                var seg = segments[k]; if (!seg) continue;
+                float r = segSize[k] * 0.5f * sc;
+                Vector3 p = PointAlong(k * segSpacing * sc);
+                Vector3 fwd = prev - p; fwd.y = 0;
+                Vector3 side = fwd.sqrMagnitude > 1e-4f ? Vector3.Cross(Vector3.up, fwd.normalized) : transform.right;
+                p += side * Mathf.Sin(Time.time * 5f - k * 0.8f) * 0.12f * k * moveAmt;            // slither
+                p.y = transform.position.y + sink + r * 0.9f + Mathf.Max(0, Mathf.Sin(Time.time * 6f - k * 0.9f)) * 0.08f * r;
+                if (Room != null)   // never through the walls
+                {
+                    Vector3 off = p - Room.Center; off.y = 0;
+                    float lim = Room.Size * 0.47f - r;
+                    if (off.magnitude > lim) { off = off.normalized * lim; p = new Vector3(Room.Center.x + off.x, p.y, Room.Center.z + off.z); }
+                }
+                seg.position = p;
+                seg.localScale = Vector3.one * segSize[k] * sc * (1f + Mathf.Sin(Time.time * 4f - k) * 0.03f);
+                Vector3 look = prev - p; look.y *= 0.3f;
+                if (look.sqrMagnitude > 1e-4f) seg.rotation = Quaternion.LookRotation(look.normalized);
+                prev = p;
+            }
+        }
+
+        void LateUpdate() { if (kind == Kind.Worm) UpdateTail(); }
 
         void Arms(float swing)
         {
@@ -920,9 +1014,6 @@ namespace Sewer
                 if (Time.time > nextAttack) ChooseAttack(t, to.magnitude);
             }
             Step(horiz);
-            if (segments != null && !attacking)
-                for (int k = 1; k < segments.Length; k++)
-                    if (segments[k]) segments[k].localPosition = segment0[k] + Vector3.right * Mathf.Sin(Time.time * 5f - k * 0.8f) * 0.18f * k * 0.4f;
             AnimateRig();
             // idle breathing
             if (body && !attacking) body.localScale = Vector3.Scale(bodyScale0, new Vector3(1f + Mathf.Sin(Time.time * 3f + 1f) * 0.015f, 1f + Mathf.Sin(Time.time * 3f) * 0.03f, 1f + Mathf.Sin(Time.time * 3f + 1f) * 0.015f));

@@ -55,21 +55,15 @@ namespace Sewer
 
             CharacterStyle.Paint(def, inst);
             foreach (var r in inst.GetComponentsInChildren<SkinnedMeshRenderer>()) r.updateWhenOffscreen = true;
+            if (prefab != null) CharacterStyle.Shape(def, inst);
 
-            // normalise size and put feet on the ground
-            var bounds = new Bounds(holder.position, Vector3.zero);
-            bool first = true;
-            foreach (var r in inst.GetComponentsInChildren<Renderer>())
-            {
-                if (first) { bounds = r.bounds; first = false; }
-                else bounds.Encapsulate(r.bounds);
-            }
+            // normalise size and put the real soles on the ground (renderer bounds are padded → the model used to float)
+            var bounds = CharacterStyle.LocalBounds(inst, holder);
             if (bounds.size.y > 0.01f)
             {
-                float k = targetHeight / bounds.size.y;
-                inst.transform.localScale *= k;
-                float feet = holder.position.y + (bounds.min.y - holder.position.y) * k;
-                inst.transform.position += Vector3.up * (holder.position.y - feet);
+                inst.transform.localScale *= targetHeight / bounds.size.y;
+                bounds = CharacterStyle.LocalBounds(inst, holder);
+                inst.transform.localPosition -= Vector3.up * bounds.min.y;
             }
             if (prefab != null) CharacterStyle.Dress(def, inst, holder);
             return holder;
