@@ -154,6 +154,11 @@ namespace Sewer
         /// <summary>Flat slime/goo splat on the floor.</summary>
         public static void Splat(Vector3 pos, float size, string tex = "slime_a")
         {
+            // lie on whatever is below (never hang in the air over a hole or the water)
+            if (!Physics.Raycast(pos + Vector3.up * 0.6f, Vector3.down, out var hit, 2.0f, Physics.DefaultRaycastLayers & ~(1 << Geo.CamIgnoreLayer), QueryTriggerInteraction.Ignore)) return;
+            if (Mathf.Abs(hit.normal.y) < 0.7f) return;
+            if (LevelBuilder.InWater(hit.point + Vector3.up * 0.05f, out _)) return;
+            pos = hit.point;
             var q = PropLib.DecalQuad(null, tex, pos + Vector3.up * 0.03f, Vector3.down, Vector3.forward, Vector2.one * size);
             q.transform.Rotate(0, 0, Random.Range(0, 360), Space.Self);
             Object.Destroy(q, 12f);

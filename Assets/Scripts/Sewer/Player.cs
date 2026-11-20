@@ -245,7 +245,8 @@ namespace Sewer
                 {
                     Vector3 o = Vector3.ProjectOnPlane(best.Center, Vector3.up).normalized;
                     bool inside = (best.Center - transform.position).magnitude < best.Size / 2;
-                    if (inside && best.Gate && best.Gate.IsOpen) Teleport(best.Center + Vector3.up * 0.5f); // drop into the shaft
+                    if (inside && best.Gate && best.Gate.Breakable && !best.Gate.IsOpen) { best.Gate.Hit(best.Center); best.Gate.Hit(best.Center); }
+                    else if (inside && best.Gate && best.Gate.IsOpen) Teleport(best.Center + Vector3.up * 0.5f); // drop into the shaft
                     else
                     {
                         Teleport(best.Center + o * (best.Size / 2 - 1.5f));
@@ -311,6 +312,13 @@ namespace Sewer
                     Fx.Hit(Vector3.Lerp(closest, c0, 0.3f), Def.Accent, c == 2);
                     any = true;
                 }
+            }
+            // the cracked hatch over a shaft can be smashed
+            foreach (var g in Gate.All)
+            {
+                if (!g || !g.Breakable || g.IsOpen) continue;
+                Vector3 gp = g.transform.position, d = c0 - gp; float dy = d.y; d.y = 0;
+                if (Mathf.Abs(dy) < 2.2f && d.magnitude < g.transform.lossyScale.x * 0.5f + reach) { g.Hit(c0); any = true; }
             }
             if (c == 2)
             {

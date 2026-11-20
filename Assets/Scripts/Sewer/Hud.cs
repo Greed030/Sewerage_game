@@ -178,7 +178,7 @@ namespace Sewer
                 if (d < best)
                 {
                     best = d; pos = r.Center;
-                    res = r.Gate != null && r.Gate.IsOpen ? "Open hatch — jump in!" : "Guard room (hatch down)";
+                    res = r.Gate != null && r.Gate.IsOpen ? "Open hatch — jump in!" : r.Gate != null && r.Gate.Breakable ? "Smash the hatch with your bat!" : "Guard room (hatch down)";
                 }
             }
             return res;

@@ -393,12 +393,19 @@ namespace Sewer
             if (gate)
             {
                 // hatch over the shaft — opens when the room's boss dies
-                var hatch = Geo.Prim(PrimitiveType.Cylinder, room, info.HatchName, C + Vector3.up * 0.06f, new Vector3(ShaftR * 2 + 0.8f, 0.06f, ShaftR * 2 + 0.8f), mMetal);
+                // stone curb around the round hole: hides the stepped edge of the tiled floor
+                for (int k = 0; k < 26; k++)
+                {
+                    float ka = k * 360f / 26;
+                    Geo.TBox(room, "ShaftCurb", C + Geo.Out(ka) * (ShaftR + 0.35f) + Vector3.up * 0.12f, Quaternion.LookRotation(Geo.Out(ka)),
+                        new Vector3(2 * Mathf.PI * (ShaftR + 0.35f) / 26 + 0.08f, 0.24f, 0.95f), mChamber);
+                }
+                var hatch = Geo.Prim(PrimitiveType.Cylinder, room, info.HatchName, C + Vector3.up * 0.12f, new Vector3(ShaftR * 2 - 0.1f, 0.06f, ShaftR * 2 - 0.1f), mMetal);
                 var bc = hatch.AddComponent<BoxCollider>();
                 bc.size = new Vector3(1f, 2f, 1f);
                 for (int b = -3; b <= 3; b++)
-                    Geo.TBox(room, "Bar", C + Vector3.up * 0.18f + Quaternion.LookRotation(o) * new Vector3(b * 0.9f, 0, 0), Quaternion.LookRotation(o),
-                        new Vector3(0.18f, 0.18f, 7.4f - Mathf.Abs(b) * 0.7f), mRust, false).transform.SetParent(hatch.transform, true);
+                    Geo.TBox(room, "Bar", C + Vector3.up * 0.24f + Quaternion.LookRotation(o) * new Vector3(b * 0.9f, 0, 0), Quaternion.LookRotation(o),
+                        new Vector3(0.18f, 0.18f, 7.0f - Mathf.Abs(b) * 0.8f), mRust, false).transform.SetParent(hatch.transform, true);
                 info.Gate = hatch.AddComponent<Gate>();
 
                 bool toArena = info.Level == Rings.Length - 1;

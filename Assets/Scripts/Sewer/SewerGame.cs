@@ -91,8 +91,19 @@ namespace Sewer
             // monsters
             var mobs = new GameObject("Monsters").transform;
             mobs.SetParent(transform, false);
+            // mixed monsters: crawlers, club goblins and spitter plants (plants grow by the walls)
             foreach (var (lvl, pos, ang, u) in Level.CrawlerSpots)
-                Crawler.Spawn(pos, LevelBuilder.Rings[lvl].R + u, ang, mobs);
+            {
+                float roll = Random.value;
+                var rd = LevelBuilder.Rings[lvl];
+                if (roll < 0.5f) Crawler.Spawn(pos, rd.R + u, ang, mobs);
+                else if (roll < 0.78f) Goblin.Spawn(pos, rd.R + u, ang, mobs);
+                else
+                {
+                    var plant = SpitPlant.Spawn(Geo.Polar(ang, rd.R + Mathf.Sign(u) * (LevelBuilder.WallU - 1.4f), rd.Y + 0.05f), mobs);
+                    plant.transform.rotation = Quaternion.LookRotation(-Geo.Out(ang) * Mathf.Sign(u));
+                }
+            }
 
             int bi = 0;
             var rewards = new[] { RewardType.MaxHealth, RewardType.AbilityBoost, RewardType.SpeedBoost };
@@ -111,7 +122,7 @@ namespace Sewer
                     boss.OnDefeated = () =>
                     {
                         if (gate) gate.Open();
-                        Hud.Message("Hatch open — jump down!");
+                        Hud.Message("The hatch cracked — smash it with your bat!");
                     };
                 }
                 else
