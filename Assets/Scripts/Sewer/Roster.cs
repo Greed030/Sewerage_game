@@ -53,24 +53,8 @@ namespace Sewer
             holder.SetParent(parent, false);
             inst.transform.SetParent(holder, false);
 
-            foreach (var r in inst.GetComponentsInChildren<Renderer>())
-            {
-                var mats = r.materials;
-                foreach (var m in mats)
-                {
-                    string n = m.name;
-                    Color? c = null;
-                    if (n.Contains("Hair")) c = def.Hair;
-                    else if (n.Contains("Orange")) c = def.Accent;
-                    if (c.HasValue)
-                    {
-                        if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c.Value);
-                        m.color = c.Value;
-                    }
-                }
-                r.materials = mats;
-                if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
-            }
+            CharacterStyle.Paint(def, inst);
+            foreach (var r in inst.GetComponentsInChildren<SkinnedMeshRenderer>()) r.updateWhenOffscreen = true;
 
             // normalise size and put feet on the ground
             var bounds = new Bounds(holder.position, Vector3.zero);
@@ -87,6 +71,7 @@ namespace Sewer
                 float feet = holder.position.y + (bounds.min.y - holder.position.y) * k;
                 inst.transform.position += Vector3.up * (holder.position.y - feet);
             }
+            if (prefab != null) CharacterStyle.Dress(def, inst, holder);
             return holder;
         }
     }
