@@ -29,8 +29,8 @@ namespace Sewer
         public const float TunnelR = 11.169863f;   // pipe radius (~22 m diameter)
         public const float TunnelC = 5.212603f;    // pipe center above walkway
         public const float S = TunnelR / 7.5f;     // scale vs the original tunnel (for hand-placed positions)
-        public const float ChannelHalf = 3f, ChannelDepth = 1.3f;
-        public const float WaterV = -0.35f;        // water surface: a bit below the walkways, ~waist deep in the channel
+        public const float ChannelHalf = 3f, ChannelDepth = 1.8f;
+        public const float WaterV = -0.8f;         // water surface: clearly below the walkways, ~waist deep in the channel
         public const float WalkU = 6.45f;          // walkway center offset from pipe axis
         // ---- passages (doors / connectors / landing tunnels)
         const float PassR = 3.3f, PassC = 1.6f;
@@ -227,10 +227,11 @@ namespace Sewer
                     MeshKit.MeshObject(ring, $"Pipe_{p0:0.#}", m, mats, true);
             }
             for (float a = 0; a < 360f - 0.01f; a += chunk)
-            {
-                var w = MeshKit.RingStrip($"Water{i + 1}_{a:0}", d.R, d.Y + WaterV, ChannelHalf, a, a + chunk, 3f);
-                MeshKit.MeshObject(ring, $"Water_{a:0}", w, new[] { mWater }, false).AddComponent<WaterFlow>();
-            }
+                foreach (var (w0, w1) in WaterPieces(i, a, a + chunk))   // the water stops at the climb ledges (the channel is filled there)
+                {
+                    var w = MeshKit.RingStrip($"Water{i + 1}_{w0:0.#}", d.R, d.Y + WaterV, ChannelHalf, w0, w1, 3f);
+                    MeshKit.MeshObject(ring, $"Water_{w0:0.#}", w, new[] { mWater }, false).AddComponent<WaterFlow>();
+                }
 
             // door frames
             foreach (var (ra, _) in d.Rooms) Frame(ring, Geo.Polar(ra, d.R - WallU - 0.4f, d.Y), Quaternion.LookRotation(Geo.Out(ra)));

@@ -22,7 +22,76 @@ namespace Sewer
             cc = GetComponent<CharacterController>();
             Hp = GetComponent<Health>();
             All.Add(this);
-            if (Hp) Hp.Damaged += _ => { if (!Hp.Dead && visual) StartCoroutine(Squash()); };
+            if (Hp) Hp.Damaged += _ => { if (!Hp.Dead && visual) { StartCoroutine(Squash()); StartCoroutine(Flinch()); } };
+        }
+
+        protected float staggerUntil;
+        protected virtual float FlinchAngle => 32f;
+        protected virtual float StaggerTime => 0.32f;
+        int flinches;
+        /// <summary>Hurt reaction: recoil away from the player, wobble, brief stagger (and a limp when badly hurt).</summary>
+        IEnumerator Flinch()
+        {
+            int id = ++flinches;
+            staggerUntil = Time.time + StaggerTime;
+            var p = SewerGame.Instance ? SewerGame.Instance.Player : null;
+            Vector3 away = p ? transform.position - p.transform.position : -transform.forward; away.y = 0;
+            if (away.sqrMagnitude < 1e-4f) away = -transform.forward;
+            Vector3 axisW = Vector3.Cross(Vector3.up, away.normalized);       // tip back, away from the hit
+            for (float t = 0; t < 1; t += Time.deltaTime / 0.38f)
+            {
+                if (id != flinches || !visual || Hp.Dead || Busy) yield break;
+                float k = Mathf.Sin(t * Mathf.PI) * (1 - 0.4f * t);
+                float wob = Mathf.Sin(t * 30f) * 7f * (1 - t);
+                Vector3 axisL = transform.InverseTransformDirection(axisW);
+                visual.localRotation = Quaternion.AngleAxis(FlinchAngle * k, axisL) * Quaternion.Euler(0, wob, 0);
+                yield return null;
+            }
+            if (id == flinches && visual && !Hp.Dead && !Busy) visual.localRotation = Quaternion.identity;
+        }
+        /// <summary>True while an attack / death animation owns the visual.</summary>
+        protected virtual bool Busy => false;
+        protected bool Staggered => Time.time < staggerUntil;
+        protected float HurtLimp => Hp && Hp.Current < Hp.Max * 0.35f ? 0.6f : 1f;
+
+        // ---- toxic water: wade to a bank and hop out
+        protected bool hopping;
+        protected bool HandleWater(Vector3 preferTo, ref Vector3 horiz, float speed)
+        {
+            if (hopping) { horiz = Vector3.zero; return true; }
+            if (!LevelBuilder.InWater(transform.position, out _)) return false;
+            Vector3 flat = new Vector3(transform.position.x, 0, transform.position.z);
+            float r = flat.magnitude;
+            int ri = -1;
+            for (int k = 0; k < LevelBuilder.Rings.Length; k++) if (Mathf.Abs(r - LevelBuilder.Rings[k].R) < LevelBuilder.ChannelHalf + 0.5f) ri = k;
+            if (ri < 0) return false;
+            var ring = LevelBuilder.Rings[ri];
+            float du = r - ring.R;
+            float want = preferTo.sqrMagnitude > 0.01f ? new Vector3(preferTo.x, 0, preferTo.z).magnitude - ring.R : du;
+            float sideSign = Mathf.Abs(want) > LevelBuilder.ChannelHalf ? Mathf.Sign(want) : Mathf.Sign(du == 0 ? 1 : du);
+            Vector3 bank = flat.normalized * sideSign;
+            horiz = bank * speed * 0.6f;
+            if (Mathf.Abs(du) > LevelBuilder.ChannelHalf - cc.radius - 0.3f && Mathf.Sign(du) == sideSign)
+                StartCoroutine(Hop(ring, sideSign, flat.normalized));
+            return true;
+        }
+
+        IEnumerator Hop(LevelBuilder.RingDef ring, float side, Vector3 radial)
+        {
+            hopping = true; cc.enabled = false;
+            Vector3 a = transform.position;
+            Vector3 b = radial * (ring.R + side * (LevelBuilder.ChannelHalf + 1.0f));
+            b.y = ring.Y + 0.05f;
+            transform.rotation = Quaternion.LookRotation(radial * side);
+            Fx.Burst(a + Vector3.up * 0.2f, new Color(0.55f, 1f, 0.3f, 0.9f), 14, 3f, 0.18f, 0.6f, 1f, "fx_soft", false);
+            for (float t = 0; t < 1; t += Time.deltaTime / 0.5f)
+            {
+                float e = Mathf.SmoothStep(0, 1, t);
+                transform.position = Vector3.Lerp(a, b, e) + Vector3.up * Mathf.Sin(t * Mathf.PI) * 1.2f;
+                yield return null;
+            }
+            transform.position = b;
+            cc.enabled = true; yVel = 0; hopping = false;
         }
 
         Vector3 visualBase; bool baseSet; int squashes;
@@ -63,6 +132,7 @@ namespace Sewer
 
         protected void Step(Vector3 horiz)
         {
+            if (hopping || !cc.enabled) return;
             if (cc.isGrounded && yVel < 0) yVel = -2f;
             yVel -= 20f * Time.deltaTime;
             knock = Vector3.MoveTowards(knock, Vector3.zero, 20f * Time.deltaTime);
@@ -89,6 +159,8 @@ namespace Sewer
     public class Crawler : Enemy
     {
         float ringR, angle, dir = 1, nextBite;
+        bool biting;
+        protected override bool Busy => biting;
         Transform legsA, legsB, bodyT;
         Quaternion legsA0 = Quaternion.identity, legsB0 = Quaternion.identity;
         Vector3 body0;
@@ -153,15 +225,51 @@ namespace Sewer
         }
 
 
-        IEnumerator Lunge()
+        /// <summary>Bite: rear up and pull back (wind-up, dodgeable), pounce with a chomp, recover.</summary>
+        IEnumerator Pounce(Player t)
         {
-            for (float t = 0; t < 1; t += Time.deltaTime / 0.18f)
+            biting = true;
+            nextBite = Time.time + 1.3f;
+            Vector3 dirTo = t.transform.position - transform.position; dirTo.y = 0;
+            dirTo = dirTo.sqrMagnitude > 1e-4f ? dirTo.normalized : transform.forward;
+            transform.rotation = Quaternion.LookRotation(dirTo);
+            // wind-up: rear up, legs twitch
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.32f)
             {
-                if (!visual || Hp.Dead) yield break;
-                visual.localPosition = Vector3.forward * Mathf.Sin(t * Mathf.PI) * 0.45f + Vector3.up * Mathf.Sin(t * Mathf.PI) * 0.15f;
+                if (!visual || Hp.Dead || Stunned) { biting = false; if (visual) { visual.localRotation = Quaternion.identity; visual.localPosition = Vector3.zero; } yield break; }
+                visual.localRotation = Quaternion.Euler(-28f * Mathf.SmoothStep(0, 1, k), 0, Mathf.Sin(k * 40f) * 3f);
+                visual.localPosition = -Vector3.forward * 0.25f * k + Vector3.up * 0.1f * k;
                 yield return null;
             }
-            if (visual) visual.localPosition = Vector3.zero;
+            // pounce
+            bool hit = false;
+            Vector3 start = transform.position;
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.16f)
+            {
+                if (!visual || Hp.Dead) break;
+                visual.localRotation = Quaternion.Euler(Mathf.Lerp(-28f, 18f, k), 0, 0);
+                visual.localPosition = Vector3.forward * Mathf.Lerp(-0.25f, 0.6f, k) + Vector3.up * Mathf.Sin(k * Mathf.PI) * 0.45f;
+                if (cc.enabled) cc.Move(dirTo * 7f * Time.deltaTime);
+                if (!hit && t && !t.Hp.Dead && (t.transform.position - transform.position).sqrMagnitude < 1.7f * 1.7f && Mathf.Abs(t.transform.position.y - transform.position.y) < 1.6f)
+                {
+                    hit = true;
+                    t.Hp.Hit(10);
+                    t.Knock(dirTo * 6f);
+                    Fx.Pop(t.transform.position + Vector3.up * 1.6f, "hit_bam", 0.9f);
+                    Fx.Burst(t.transform.position + Vector3.up * 1.0f, Color.white, 6, 3.5f, 0.25f, 0.3f, 0f, "fx_star", true);
+                }
+                yield return null;
+            }
+            // recover
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.3f)
+            {
+                if (!visual || Hp.Dead) break;
+                visual.localRotation = Quaternion.Slerp(Quaternion.Euler(18f, 0, 0), Quaternion.identity, k);
+                visual.localPosition = Vector3.Lerp(Vector3.forward * 0.6f, Vector3.zero, k);
+                yield return null;
+            }
+            if (visual) { visual.localRotation = Quaternion.identity; visual.localPosition = Vector3.zero; }
+            biting = false;
         }
 
         Color GooColor()
@@ -211,19 +319,19 @@ namespace Sewer
             if (Hp.Dead) return;
             Vector3 horiz = Vector3.zero;
             var t = Target;
-            if (!Stunned)
+            if (biting || hopping) { Step(Vector3.zero); return; }
+            if (HandleWater(t ? t.transform.position : Vector3.zero, ref horiz, 5.2f)) { Step(horiz); return; }
+            if (!Stunned && !Staggered)
             {
                 if (t && Mathf.Abs(t.transform.position.y - transform.position.y) < 2.5f &&
                     (t.transform.position - transform.position).sqrMagnitude < 13f * 13f)
                 {
                     Vector3 to = t.transform.position - transform.position; to.y = 0;
-                    horiz = to.normalized * 5.2f;
-                    if (to.sqrMagnitude < 1.3f * 1.3f && Time.time > nextBite)
+                    horiz = to.normalized * 5.2f * HurtLimp;
+                    if (to.sqrMagnitude < 2.4f * 2.4f && Time.time > nextBite)
                     {
-                        nextBite = Time.time + 0.9f;
-                        t.Hp.Hit(10);
-                        t.Knock(to.normalized * 5f);
-                        StartCoroutine(Lunge());
+                        StartCoroutine(Pounce(t));
+                        horiz = Vector3.zero;
                     }
                 }
                 else
@@ -244,6 +352,32 @@ namespace Sewer
         }
     }
 
+    /// <summary>Goo ball spat by a boss: flies in an arc, splashes, hurts if it lands near you.</summary>
+    public class GooShot : MonoBehaviour
+    {
+        Vector3 a, b; float t, dur, dmg; Color col;
+        public static void Launch(Vector3 from, Vector3 to, Color c, float dmg, float dur)
+        {
+            var g = Geo.Prim(PrimitiveType.Sphere, null, "GooShot", from, Vector3.one * 0.55f, Mat.Get(c, 0.6f, c * 0.5f));
+            var s = g.AddComponent<GooShot>(); s.a = from; s.b = to; s.dur = dur; s.dmg = dmg; s.col = c;
+            var tr = g.AddComponent<TrailRenderer>(); tr.time = 0.25f; tr.widthMultiplier = 0.35f; tr.sharedMaterial = Fx.FxMat("fx_soft", true);
+            tr.startColor = c; tr.endColor = new Color(c.r, c.g, c.b, 0);
+        }
+        void Update()
+        {
+            t += Time.deltaTime / dur;
+            float h = 3f + (a - b).magnitude * 0.12f;
+            transform.position = Vector3.Lerp(a, b, t) + Vector3.up * Mathf.Sin(Mathf.Clamp01(t) * Mathf.PI) * h;
+            transform.localScale = Vector3.one * (0.55f + Mathf.Sin(Time.time * 25f) * 0.05f);
+            if (t < 1) return;
+            Fx.Burst(b + Vector3.up * 0.2f, col, 16, 5f, 0.3f, 0.6f, 1.5f, "fx_blob", false);
+            Fx.Splat(b, 1.8f, "slime_a");
+            var p = SewerGame.Instance ? SewerGame.Instance.Player : null;
+            if (p && !p.Hp.Dead && (p.transform.position - b).sqrMagnitude < 1.5f * 1.5f) { p.Hp.Hit(dmg); p.Knock((p.transform.position - b).normalized * 5f); }
+            Destroy(gameObject);
+        }
+    }
+
     /// <summary>Room guardian. Wakes up when you enter its room. Telegraphs a ground slam.</summary>
     public class Boss : Enemy
     {
@@ -260,6 +394,11 @@ namespace Sewer
         static int modelIdx;
         GameObject warn;
         protected override float KnockScale => 0.15f;
+        protected override bool Busy => attacking;
+        protected override float FlinchAngle => 12f;
+        protected override float StaggerTime => 0.12f;
+        float scale = 1f;
+        int lastAttack = -1;
 
         public static Boss Spawn(RoomInfo room, string title, float hp, float scale, Color color, Transform parent)
         {
@@ -276,6 +415,7 @@ namespace Sewer
             var b = g.AddComponent<Boss>();
             b.Title = title; b.Room = room;
             b.speed = 3.2f / Mathf.Sqrt(scale) + 0.6f; b.slamDmg = 14f + 6f * scale; b.slamR = 2.6f * scale;
+            b.scale = scale;
             b.BuildVisual(scale, color);
             Geo.SetLayer(g, Geo.CamIgnoreLayer);
             h.Died += b.Defeated;
@@ -372,8 +512,8 @@ namespace Sewer
             {
                 Vector3 to = t.transform.position - transform.position; to.y = 0;
                 if (to.magnitude > slamR * 0.75f) horiz = to.normalized * speed;
-                else transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(to.normalized), 6f * Time.deltaTime);
-                if (to.magnitude < slamR && Time.time > nextAttack) StartCoroutine(SlamAttack());
+                else if (to.sqrMagnitude > 0.01f) transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(to.normalized), 6f * Time.deltaTime);
+                if (Time.time > nextAttack) ChooseAttack(t, to.magnitude);
             }
             Step(horiz);
             // idle breathing
@@ -381,43 +521,225 @@ namespace Sewer
             if (!attacking) Arms(Mathf.Sin(Time.time * (horiz.sqrMagnitude > 0.1f ? 7f : 2f)) * (horiz.sqrMagnitude > 0.1f ? 25f : 8f));
         }
 
+        // ================================================================ boss attacks (each has its own readable wind-up, no red circles)
+        void ChooseAttack(Player t, float dist)
+        {
+            int pick;
+            if (dist < slamR) pick = Random.value < 0.55f ? 0 : 1;           // slam or bite
+            else if (dist < 9f) pick = Random.value < 0.6f ? 1 : 2;          // bite-charge or jump
+            else if (dist < 18f) pick = Random.value < 0.55f ? 3 : 2;        // spit or jump
+            else return;
+            if (pick == lastAttack && Random.value < 0.6f) pick = (pick + 1) % 4;
+            lastAttack = pick;
+            switch (pick)
+            {
+                case 0: StartCoroutine(SlamAttack()); break;
+                case 1: StartCoroutine(BiteCharge(t)); break;
+                case 2: StartCoroutine(JumpSlam(t)); break;
+                default: StartCoroutine(SpitVolley(t)); break;
+            }
+        }
+
+        void Face(Vector3 to) { to.y = 0; if (to.sqrMagnitude > 0.01f) transform.rotation = Quaternion.LookRotation(to.normalized); }
+
+        void DustRing(Vector3 at, float radius)
+        {
+            Fx.Burst(at + Vector3.up * 0.2f, new Color(0.75f, 0.7f, 0.65f, 0.8f), 30, radius * 3f, 0.6f, 0.7f, -0.05f, "fx_soft", false, new Color(0.55f, 0.5f, 0.48f, 0.6f), radius * 0.4f);
+            Fx.Burst(at + Vector3.up * 0.3f, Mat.Hex("#7CFF3A"), 14, radius * 2.2f, 0.3f, 0.6f, 1.6f, "fx_blob", false);
+        }
+
+        void HurtIfNear(Vector3 at, float radius, float dmg, float push)
+        {
+            var p = SewerGame.Instance.Player;
+            if (!p || p.Hp.Dead) return;
+            Vector3 d = p.transform.position - at;
+            if (Mathf.Abs(d.y) < 2f && new Vector3(d.x, 0, d.z).magnitude < radius)
+            {
+                p.Hp.Hit(dmg);
+                p.Knock(new Vector3(d.x, 0, d.z).normalized * push);
+            }
+        }
+
+        /// <summary>Arms up, body swells and shakes, then smashes the ground.</summary>
         IEnumerator SlamAttack()
         {
             attacking = true;
-            nextAttack = Time.time + 1.9f;
-            warn = Fx.Telegraph(transform.position + Vector3.up * 0.06f, slamR);
-            // wind-up: rise and grow (time to dodge!)
+            nextAttack = Time.time + 2.0f;
             for (float k = 0; k < 1; k += Time.deltaTime / 0.75f)
             {
                 if (Stunned) break;
-                visual.localPosition = Vector3.up * Mathf.Sin(k * Mathf.PI * 0.5f) * 0.6f;
+                visual.localPosition = Vector3.up * Mathf.Sin(k * Mathf.PI * 0.5f) * 0.6f + Random.insideUnitSphere * 0.05f * k;
+                visual.localRotation = Quaternion.Euler(-12f * k, 0, 0);
                 if (body) body.localScale = bodyScale0 * (1 + 0.15f * k);
-                Arms(-110f * k);
+                Arms(-130f * k);
                 yield return null;
             }
-            visual.localPosition = Vector3.zero;
-            Arms(20f);
-            if (body) body.localScale = bodyScale0;
-            Destroy(warn);
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.1f)
+            {
+                visual.localPosition = Vector3.up * 0.6f * (1 - k);
+                visual.localRotation = Quaternion.Euler(Mathf.Lerp(-12f, 15f, k), 0, 0);
+                Arms(Mathf.Lerp(-130f, 40f, k));
+                yield return null;
+            }
+            if (body) body.localScale = Vector3.Scale(bodyScale0, new Vector3(1.2f, 0.8f, 1.2f));
             if (!Stunned && !Hp.Dead)
             {
-                StartCoroutine(Fx.Shockwave(transform.position + Vector3.up * 0.1f, slamR, new Color(1f, 0.3f, 0.2f)));
-                SewerGame.Instance.Shake(0.25f);
-                var p = SewerGame.Instance.Player;
-                if (p && !p.Hp.Dead)
-                {
-                    Vector3 d = p.transform.position - transform.position;
-                    if (Mathf.Abs(d.y) < 1.5f && new Vector3(d.x, 0, d.z).magnitude < slamR)
-                    {
-                        p.Hp.Hit(slamDmg);
-                        p.Knock(new Vector3(d.x, 0, d.z).normalized * 11f);
-                    }
-                }
+                DustRing(transform.position, slamR);
+                Fx.Pop(transform.position + Vector3.up * cc.height, "hit_wham", 1.6f * scale);
+                SewerGame.Instance.Shake(0.3f);
+                HurtIfNear(transform.position, slamR, slamDmg, 11f);
             }
-            yield return new WaitForSeconds(0.35f);
+            yield return new WaitForSeconds(0.25f);
+            visual.localRotation = Quaternion.identity; visual.localPosition = Vector3.zero;
+            if (body) body.localScale = bodyScale0;
+            yield return new WaitForSeconds(0.2f);
             attacking = false;
         }
 
+        /// <summary>Leans back with the jaws wide open, then charges and chomps.</summary>
+        IEnumerator BiteCharge(Player t)
+        {
+            attacking = true;
+            nextAttack = Time.time + 2.1f;
+            Vector3 dir = t.transform.position - transform.position; dir.y = 0;
+            dir = dir.sqrMagnitude > 1e-4f ? dir.normalized : transform.forward;
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.55f)
+            {
+                if (Stunned) break;
+                if (t) { Vector3 d2 = t.transform.position - transform.position; d2.y = 0; dir = Vector3.Slerp(dir, d2.normalized, 0.15f); }
+                Face(dir);
+                visual.localRotation = Quaternion.Euler(-22f * k, 0, Mathf.Sin(k * 50f) * 4f * k);
+                visual.localPosition = -Vector3.forward * 0.5f * k;
+                if (body) body.localScale = Vector3.Scale(bodyScale0, new Vector3(1 - 0.08f * k, 1 + 0.12f * k, 1 - 0.08f * k));
+                Arms(-60f * k);
+                yield return null;
+            }
+            bool hit = false;
+            float dist = 0, maxDist = 8f;
+            while (dist < maxDist && !Stunned && !Hp.Dead)
+            {
+                float stepD = 22f * Time.deltaTime;
+                cc.Move(dir * stepD + Vector3.down * 2f * Time.deltaTime);
+                dist += stepD;
+                visual.localRotation = Quaternion.Euler(18f, 0, 0);
+                visual.localPosition = Vector3.forward * 0.4f;
+                if (body) body.localScale = Vector3.Scale(bodyScale0, new Vector3(0.9f, 0.95f, 1.25f));   // stretched lunge
+                Arms(50f);
+                if (Time.frameCount % 3 == 0) Fx.Ghost(transform, new Color(1f, 0.5f, 0.4f), 0.2f);
+                var p = SewerGame.Instance.Player;
+                if (!hit && p && !p.Hp.Dead && (p.transform.position - (transform.position + dir * cc.radius)).sqrMagnitude < (cc.radius + 1.1f) * (cc.radius + 1.1f))
+                {
+                    hit = true;
+                    p.Hp.Hit(slamDmg * 0.9f);
+                    p.Knock(dir * 13f + Vector3.up);
+                    Fx.Pop(p.transform.position + Vector3.up * 1.8f, "hit_bam", 1.3f);
+                    SewerGame.Instance.Shake(0.2f);
+                    break;
+                }
+                if (Room != null && (transform.position - Room.Center).magnitude > Room.Size * 0.45f) break;
+                yield return null;
+            }
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.35f)
+            {
+                visual.localRotation = Quaternion.Slerp(Quaternion.Euler(18f, 0, 0), Quaternion.identity, k);
+                visual.localPosition = Vector3.Lerp(Vector3.forward * 0.4f, Vector3.zero, k);
+                if (body) body.localScale = Vector3.Lerp(Vector3.Scale(bodyScale0, new Vector3(0.9f, 0.95f, 1.25f)), bodyScale0, k);
+                yield return null;
+            }
+            attacking = false;
+        }
+
+        /// <summary>Crouches, leaps high toward you (its shadow shows where it lands), belly-flops.</summary>
+        IEnumerator JumpSlam(Player t)
+        {
+            attacking = true;
+            nextAttack = Time.time + 2.6f;
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.4f)
+            {
+                if (Stunned) { attacking = false; yield break; }
+                if (body) body.localScale = Vector3.Scale(bodyScale0, new Vector3(1 + 0.25f * k, 1 - 0.3f * k, 1 + 0.25f * k));
+                Arms(-40f * k);
+                yield return null;
+            }
+            Vector3 a = transform.position;
+            Vector3 land = t ? t.transform.position : a + transform.forward * 5f; land.y = a.y;
+            if (Room != null)
+            {
+                Vector3 off = land - Room.Center; off.y = 0;
+                if (off.magnitude > Room.Size * 0.4f) land = Room.Center + off.normalized * Room.Size * 0.4f;
+                land.y = a.y;
+            }
+            Face(land - a);
+            var shadow = Geo.Prim(PrimitiveType.Cylinder, null, "BossShadow", land + Vector3.up * 0.04f, new Vector3(0.2f, 0.01f, 0.2f), Mat.Get(new Color(0.05f, 0.03f, 0.08f), 0.1f));
+            warn = shadow;
+            cc.enabled = false;
+            float height = 3.5f + scale;
+            const float air = 0.85f;
+            for (float k = 0; k < 1; k += Time.deltaTime / air)
+            {
+                transform.position = Vector3.Lerp(a, land, k) + Vector3.up * Mathf.Sin(k * Mathf.PI) * height;
+                if (body) body.localScale = Vector3.Scale(bodyScale0, k < 0.5f ? new Vector3(0.9f, 1.15f, 0.9f) : new Vector3(1.05f, 0.95f, 1.05f));
+                visual.localRotation = Quaternion.Euler(Mathf.Lerp(-15f, 25f, k), 0, 0);
+                Arms(Mathf.Lerp(-150f, 30f, k));
+                float sr = slamR * 2f * Mathf.Clamp01(k * 1.2f);
+                shadow.transform.localScale = new Vector3(sr, 0.01f, sr);
+                yield return null;
+            }
+            transform.position = land;
+            cc.enabled = true;
+            Object.Destroy(shadow);
+            if (body) body.localScale = Vector3.Scale(bodyScale0, new Vector3(1.35f, 0.65f, 1.35f));   // splat
+            DustRing(land, slamR * 1.1f);
+            Fx.Splat(land, slamR * 1.4f, "slime_b");
+            Fx.Pop(land + Vector3.up * cc.height, "hit_wham", 1.8f * scale);
+            SewerGame.Instance.Shake(0.45f);
+            HurtIfNear(land, slamR * 1.1f, slamDmg * 1.1f, 13f);
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.4f)
+            {
+                if (body) body.localScale = Vector3.Lerp(Vector3.Scale(bodyScale0, new Vector3(1.35f, 0.65f, 1.35f)), bodyScale0, k);
+                visual.localRotation = Quaternion.Slerp(Quaternion.Euler(25f, 0, 0), Quaternion.identity, k);
+                yield return null;
+            }
+            attacking = false;
+        }
+
+        /// <summary>Rears up, puffs its cheeks and spits three goo balls that arc to where you stand.</summary>
+        IEnumerator SpitVolley(Player t)
+        {
+            attacking = true;
+            nextAttack = Time.time + 2.4f;
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.5f)
+            {
+                if (Stunned) { attacking = false; yield break; }
+                if (t) Face(t.transform.position - transform.position);
+                visual.localRotation = Quaternion.Euler(-18f * k, 0, 0);
+                if (body) body.localScale = Vector3.Scale(bodyScale0, new Vector3(1 + 0.18f * k, 1 + 0.05f * k, 1 + 0.18f * k));   // cheeks puff
+                Arms(-35f * k);
+                yield return null;
+            }
+            Color goo = Color.magenta;
+            foreach (var r in GetComponentsInChildren<Renderer>())
+                foreach (var m in r.sharedMaterials)
+                    if (m && m.name.StartsWith("Skin") && m.HasProperty("_BaseColor")) { goo = Color.Lerp(m.GetColor("_BaseColor"), Mat.Hex("#7CFF3A"), 0.5f); break; }
+            for (int n = 0; n < 3; n++)
+            {
+                if (Hp.Dead || Stunned) break;
+                Vector3 mouth = transform.position + Vector3.up * cc.height * 0.7f + transform.forward * cc.radius;
+                Vector3 target = t ? t.transform.position : mouth + transform.forward * 8f;
+                target += Quaternion.Euler(0, (n - 1) * 16f, 0) * (transform.forward * Random.Range(-1f, 1.5f)) + transform.right * (n - 1) * 1.6f;
+                GooShot.Launch(mouth, target, goo, slamDmg * 0.55f, 0.75f + 0.08f * n);
+                visual.localRotation = Quaternion.Euler(14f, 0, 0);
+                if (body) body.localScale = Vector3.Scale(bodyScale0, new Vector3(0.92f, 1.05f, 1.1f));
+                Fx.Burst(mouth, goo, 8, 3f, 0.25f, 0.4f, 1f, "fx_blob", false);
+                yield return new WaitForSeconds(0.08f);
+                visual.localRotation = Quaternion.Euler(-10f, 0, 0);
+                if (body) body.localScale = bodyScale0;
+                yield return new WaitForSeconds(0.2f);
+            }
+            visual.localRotation = Quaternion.identity;
+            yield return new WaitForSeconds(0.3f);
+            attacking = false;
+        }
 
         /// <summary>Wobble, spin and explode into goo + confetti.</summary>
         IEnumerator BossDeath()
