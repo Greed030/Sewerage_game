@@ -9,7 +9,7 @@ namespace Sewer
     /// </summary>
     public static class PropDresser
     {
-        const float Rt = LevelBuilder.TunnelR, C = LevelBuilder.TunnelC;
+        const float Rt = LevelBuilder.TunnelR, C = LevelBuilder.TunnelC, S = LevelBuilder.S;
         static System.Random rnd;
         static Transform root;
         static Material wireMat, dripMat;
@@ -138,12 +138,12 @@ namespace Sewer
                 int litter = 3 + rnd.Next(5);
                 for (int t = 0; t < litter; t++)
                 {
-                    float lu = (Chance(0.5f) ? 1 : -1) * Rng(2.5f, 5.6f);
+                    float lu = (Chance(0.5f) ? 1 : -1) * Rng(2.5f, 5.6f) * S;
                     Prop(Pick(SmallTrash), P(d, a + Rng(-3.4f, 3.4f) / d.R * Mathf.Rad2Deg, lu, 0), Yaw(), Rng(0.9f, 1.3f));
                 }
-                if (Chance(0.22f)) Prop("Trash_Pile", Around(d, a + 2.5f / d.R * Mathf.Rad2Deg, side * 5.3f, 0, 0), Yaw(), Rng(0.9f, 1.2f));
-                if (Chance(0.18f)) Prop(Chance(0.5f) ? "Trash_Bag_Black" : "Trash_Bag_Blue", Around(d, a - 2f / d.R * Mathf.Rad2Deg, -side * 5.3f, 0, 0), Yaw(), Rng(0.9f, 1.2f));
-                if (Chance(0.25f)) FloorDecal(P(d, a + Rng(-3, 3) / d.R * Mathf.Rad2Deg, side * Rng(2.8f, 5.2f), 0.013f), Tan(a), Chance(0.5f) ? "puddle_a" : "slime_b", Rng(1.0f, 2.2f));
+                if (Chance(0.22f)) Prop("Trash_Pile", Around(d, a + 2.5f / d.R * Mathf.Rad2Deg, side * 5.3f * S, 0, 0), Yaw(), Rng(0.9f, 1.2f));
+                if (Chance(0.18f)) Prop(Chance(0.5f) ? "Trash_Bag_Black" : "Trash_Bag_Blue", Around(d, a - 2f / d.R * Mathf.Rad2Deg, -side * 5.3f * S, 0, 0), Yaw(), Rng(0.9f, 1.2f));
+                if (Chance(0.25f)) FloorDecal(P(d, a + Rng(-3, 3) / d.R * Mathf.Rad2Deg, side * Rng(2.8f, 5.2f) * S, 0.013f), Tan(a), Chance(0.5f) ? "puddle_a" : "slime_b", Rng(1.0f, 2.2f));
 
                 // wall-mounted stuff on the opposite wall (and sometimes both)
                 if (Chance(0.75f)) WallStuff(d, a + Rng(-1.5f, 1.5f) / d.R * Mathf.Rad2Deg, -side);
@@ -165,9 +165,9 @@ namespace Sewer
                 else if (w < 0.84f) NeonSign(d, a, ws);
 
                 // floor
-                if (Chance(0.16f)) FloorDecal(P(d, a + Rng(-2, 2) / d.R * Mathf.Rad2Deg, side * Rng(2.8f, 5.4f), 0.012f), Tan(a), Chance(0.5f) ? "puddle_a" : "puddle_b", Rng(1.2f, 2.6f));
-                if (Chance(0.07f)) FloorDecal(P(d, a, side * Rng(2.2f, 2.8f), 0.014f), Tan(a), Chance(0.5f) ? "slime_a" : "slime_b", Rng(0.8f, 1.6f));
-                if (Chance(0.025f)) FloorDecal(P(d, a, side * 4.3f, 0.016f), Tan(a), "chalk_hopscotch", 3.4f, 1.7f);
+                if (Chance(0.16f)) FloorDecal(P(d, a + Rng(-2, 2) / d.R * Mathf.Rad2Deg, side * Rng(2.8f, 5.4f) * S, 0.012f), Tan(a), Chance(0.5f) ? "puddle_a" : "puddle_b", Rng(1.2f, 2.6f));
+                if (Chance(0.07f)) FloorDecal(P(d, a, side * Rng(2.2f, 2.8f) * S, 0.014f), Tan(a), Chance(0.5f) ? "slime_a" : "slime_b", Rng(0.8f, 1.6f));
+                if (Chance(0.025f)) FloorDecal(P(d, a, side * 4.3f * S, 0.016f), Tan(a), "chalk_hopscotch", 3.4f, 1.7f);
             }
 
             // fairy lights across the vault
@@ -176,20 +176,20 @@ namespace Sewer
             {
                 float a = (k + 0.25f) * 360f / strings;
                 if (NearOpen(d, a, 6f)) continue;
-                FairyString(P(d, a, -5.3f, 8.0f), P(d, a + 2f / d.R * Mathf.Rad2Deg, 5.3f, 8.2f), 1.5f, 14);
+                FairyString(P(d, a, -5.3f * S, 8.0f * S), P(d, a + 2f / d.R * Mathf.Rad2Deg, 5.3f * S, 8.2f * S), 1.5f, 14);
             }
             // drips
             int drips = new[] { 22, 16, 10 }[i];
             for (int k = 0; k < drips; k++)
             {
-                float a = R() * 360f, u = Rng(-4f, 4f);
+                float a = R() * 360f, u = Rng(-4f, 4f) * S;
                 Drip(P(d, a, u, C + Mathf.Sqrt(Rt * Rt - u * u) - 0.25f));
             }
             // rats
             int rats = new[] { 9, 7, 4 }[i];
             for (int k = 0; k < rats; k++)
             {
-                float a = R() * 360f, u = (Chance(0.5f) ? 1 : -1) * 6.0f;
+                float a = R() * 360f, u = (Chance(0.5f) ? 1 : -1) * 6.0f * S;
                 var g = Prop("Critter_Rat", P(d, a, u, 0), Quaternion.identity, Rng(1.1f, 1.5f));
                 if (!g) continue;
                 var rc = g.AddComponent<RatCritter>(); rc.RingR = d.R; rc.Y = d.Y; rc.Angle = a; rc.U = u;
@@ -202,17 +202,17 @@ namespace Sewer
                 float a = R() * 360f;
                 string n = Pick(fl);
                 var rot = n == "Deco_RubberDuck" ? Quaternion.identity : Quaternion.Euler(90, 0, 0);
-                var g = Prop(n, P(d, a, 0, -0.17f), rot, n == "Deco_RubberDuck" ? Rng(1.5f, 2.6f) : 1.3f);
+                var g = Prop(n, P(d, a, 0, LevelBuilder.WaterV - 0.02f), rot, n == "Deco_RubberDuck" ? Rng(1.5f, 2.6f) : 1.3f);
                 if (!g) continue;
-                var fd = g.AddComponent<FloatDrift>(); fd.RingR = d.R; fd.Y = d.Y - (n == "Deco_RubberDuck" ? 0.2f : 0.15f); fd.Angle = a; fd.Offset = Rng(-1.1f, 1.1f); fd.Speed = Rng(0.35f, 0.7f);
+                var fd = g.AddComponent<FloatDrift>(); fd.RingR = d.R; fd.Y = d.Y + LevelBuilder.WaterV - (n == "Deco_RubberDuck" ? 0.05f : 0.0f); fd.Angle = a; fd.Offset = Rng(-1.1f, 1.1f) * S; fd.Speed = Rng(0.35f, 0.7f);
             }
         }
 
         // ------------------------------------------------------------ ring scenes
         static Vector3 Around(LevelBuilder.RingDef d, float a, float u, float alongM, float radialM)
         {
-            float uu = Mathf.Clamp(u + radialM, -5.5f, 5.5f);
-            if (Mathf.Abs(uu) < 2.4f) uu = Mathf.Sign(u) * 2.4f;
+            float uu = Mathf.Clamp(u + radialM, -5.5f * S, 5.5f * S);
+            if (Mathf.Abs(uu) < 2.4f * S) uu = Mathf.Sign(u) * 2.4f * S;
             return P(d, a + alongM / d.R * Mathf.Rad2Deg, uu, 0);
         }
 
@@ -227,28 +227,28 @@ namespace Sewer
 
         static void TrashScatter(LevelBuilder.RingDef d, float a, float side)
         {
-            float u = side * Rng(3f, 5.4f);
+            float u = side * Rng(3f, 5.4f) * S;
             int n = 4 + rnd.Next(6);
             for (int k = 0; k < n; k++) SmallTrashAt(Around(d, a, u, Rng(-1.8f, 1.8f), Rng(-0.9f, 0.9f)));
             if (Chance(0.45f))
             {
                 int bags = 1 + rnd.Next(3);
-                for (int b = 0; b < bags; b++) Prop(Chance(0.65f) ? "Trash_Bag_Black" : "Trash_Bag_Blue", Around(d, a, side * 5.8f, Rng(-1.2f, 1.2f), 0), Yaw(), Rng(0.9f, 1.25f));
+                for (int b = 0; b < bags; b++) Prop(Chance(0.65f) ? "Trash_Bag_Black" : "Trash_Bag_Blue", Around(d, a, side * 5.8f * S, Rng(-1.2f, 1.2f), 0), Yaw(), Rng(0.9f, 1.25f));
             }
         }
 
         static void Hangout(LevelBuilder.RingDef d, float a, float side)
         {
             Vector3 inward = -Geo.Out(a) * side;
-            Prop("Furn_Rug", P(d, a, side * 4.4f, 0), Yaw(), Rng(1.1f, 1.4f));
-            Prop("Furn_Couch", P(d, a, side * 5.95f, 0), Quaternion.LookRotation(inward));
-            Prop("Furn_LavaLamp", P(d, a + 1.4f / d.R * Mathf.Rad2Deg, side * 6.05f, 0), Yaw(), 1.3f);
-            AddLight(P(d, a + 1.4f / d.R * Mathf.Rad2Deg, side * 5.8f, 0.8f), Mat.Hex("#FF4FD8"), 5f, 1.8f);
-            Prop("Tech_CRT", P(d, a, side * 2.9f, 0), Quaternion.LookRotation(-inward));
-            Prop("Trash_PizzaBoxOpen", P(d, a - 0.6f / d.R * Mathf.Rad2Deg, side * 4.3f, 0.02f), Yaw(), 1.2f);
-            if (Chance(0.6f)) Prop("Furn_BeanBag", P(d, a - 2.1f / d.R * Mathf.Rad2Deg, side * 4.6f, 0), Yaw());
-            if (Chance(0.7f)) Prop("Tech_Boombox", P(d, a - 1.6f / d.R * Mathf.Rad2Deg, side * 6.0f, 0), Quaternion.LookRotation(inward));
-            for (int k = 0; k < 3; k++) SmallTrashAt(Around(d, a, side * 4.2f, Rng(-1.6f, 1.6f), Rng(-0.7f, 0.7f)));
+            Prop("Furn_Rug", P(d, a, side * 4.4f * S, 0), Yaw(), Rng(1.1f, 1.4f));
+            Prop("Furn_Couch", P(d, a, side * 5.95f * S, 0), Quaternion.LookRotation(inward));
+            Prop("Furn_LavaLamp", P(d, a + 1.4f / d.R * Mathf.Rad2Deg, side * 6.05f * S, 0), Yaw(), 1.3f);
+            AddLight(P(d, a + 1.4f / d.R * Mathf.Rad2Deg, side * 5.8f * S, 0.8f), Mat.Hex("#FF4FD8"), 5f, 1.8f);
+            Prop("Tech_CRT", P(d, a, side * 2.9f * S, 0), Quaternion.LookRotation(-inward));
+            Prop("Trash_PizzaBoxOpen", P(d, a - 0.6f / d.R * Mathf.Rad2Deg, side * 4.3f * S, 0.02f), Yaw(), 1.2f);
+            if (Chance(0.6f)) Prop("Furn_BeanBag", P(d, a - 2.1f / d.R * Mathf.Rad2Deg, side * 4.6f * S, 0), Yaw());
+            if (Chance(0.7f)) Prop("Tech_Boombox", P(d, a - 1.6f / d.R * Mathf.Rad2Deg, side * 6.0f * S, 0), Quaternion.LookRotation(inward));
+            for (int k = 0; k < 3; k++) SmallTrashAt(Around(d, a, side * 4.2f * S, Rng(-1.6f, 1.6f), Rng(-0.7f, 0.7f)));
         }
 
         static void BigJunk(LevelBuilder.RingDef d, float a, float side)
@@ -257,36 +257,36 @@ namespace Sewer
             Quaternion face = Quaternion.LookRotation(inward) * Quaternion.Euler(0, Rng(-18, 18), 0);
             switch (rnd.Next(11))
             {
-                case 0: Prop("Furn_Couch", P(d, a, side * 5.95f, 0), face * Quaternion.Euler(0, 0, Rng(-4, 4))); break;
-                case 1: Prop("Furn_Mattress", P(d, a, side * 4.8f, 0), Quaternion.LookRotation(Tan(a)) * Quaternion.Euler(0, Rng(-15, 15), 0)); break;
-                case 2: Prop("Furn_Armchair", P(d, a, side * 5.6f, 0), face); break;
+                case 0: Prop("Furn_Couch", P(d, a, side * 5.95f * S, 0), face * Quaternion.Euler(0, 0, Rng(-4, 4))); break;
+                case 1: Prop("Furn_Mattress", P(d, a, side * 4.8f * S, 0), Quaternion.LookRotation(Tan(a)) * Quaternion.Euler(0, Rng(-15, 15), 0)); break;
+                case 2: Prop("Furn_Armchair", P(d, a, side * 5.6f * S, 0), face); break;
                 case 3:
-                    Prop("Tech_Arcade", P(d, a, side * 6.05f, 0), Quaternion.LookRotation(inward));
-                    AddLight(P(d, a, side * 5.4f, 1.4f), Mat.Hex("#3EF4FF"), 4f, 1.5f);
+                    Prop("Tech_Arcade", P(d, a, side * 6.05f * S, 0), Quaternion.LookRotation(inward));
+                    AddLight(P(d, a, side * 5.4f * S, 1.4f), Mat.Hex("#3EF4FF"), 4f, 1.5f);
                     break;
-                case 4: Prop("Street_Cart", P(d, a, side * Rng(4f, 5.6f), 0), Chance(0.35f) ? Yaw() * Quaternion.Euler(0, 0, 90) : Yaw()); break;
-                case 5: Prop("Trash_TireStack", P(d, a, side * 5.7f, 0), Yaw()); Prop("Trash_Tire", Around(d, a, side * 5.2f, 1.2f, 0), Yaw()); break;
-                case 6: Prop("Furn_Pallet", P(d, a, side * 5.0f, 0), Yaw()); if (Chance(0.5f)) Prop("Furn_Pallet", P(d, a, side * 5.0f, 0.15f), Yaw()); break;
-                case 7: Prop("Street_Barrier", P(d, a, side * 4.6f, 0), Quaternion.LookRotation(inward) * Quaternion.Euler(0, Rng(-25, 25), 0)); break;
+                case 4: Prop("Street_Cart", P(d, a, side * Rng(4f, 5.6f) * S, 0), Chance(0.35f) ? Yaw() * Quaternion.Euler(0, 0, 90) : Yaw()); break;
+                case 5: Prop("Trash_TireStack", P(d, a, side * 5.7f * S, 0), Yaw()); Prop("Trash_Tire", Around(d, a, side * 5.2f * S, 1.2f, 0), Yaw()); break;
+                case 6: Prop("Furn_Pallet", P(d, a, side * 5.0f * S, 0), Yaw()); if (Chance(0.5f)) Prop("Furn_Pallet", P(d, a, side * 5.0f * S, 0.15f), Yaw()); break;
+                case 7: Prop("Street_Barrier", P(d, a, side * 4.6f * S, 0), Quaternion.LookRotation(inward) * Quaternion.Euler(0, Rng(-25, 25), 0)); break;
                 case 8:
-                    Prop("Trash_Cardboard", P(d, a, side * 5.7f, 0), Yaw());
-                    if (Chance(0.6f)) Prop("Trash_Cardboard", P(d, a, side * 5.7f, 0.44f), Yaw(), 0.8f);
-                    Prop("Trash_Cardboard", Around(d, a, side * 5.5f, 0.8f, 0), Yaw(), 0.9f);
+                    Prop("Trash_Cardboard", P(d, a, side * 5.7f * S, 0), Yaw());
+                    if (Chance(0.6f)) Prop("Trash_Cardboard", P(d, a, side * 5.7f * S, 0.44f), Yaw(), 0.8f);
+                    Prop("Trash_Cardboard", Around(d, a, side * 5.5f * S, 0.8f, 0), Yaw(), 0.9f);
                     break;
-                case 9: Prop("Furn_Planks", P(d, a, side * 4.5f, 0), Yaw()); break;
+                case 9: Prop("Furn_Planks", P(d, a, side * 4.5f * S, 0), Yaw()); break;
                 default:
-                    for (int b = 0; b < 3; b++) Prop(Chance(0.6f) ? "Trash_Bag_Black" : "Trash_Bag_Blue", Around(d, a, side * 5.7f, Rng(-1.3f, 1.3f), Rng(-0.4f, 0)), Yaw(), Rng(0.9f, 1.3f));
+                    for (int b = 0; b < 3; b++) Prop(Chance(0.6f) ? "Trash_Bag_Black" : "Trash_Bag_Blue", Around(d, a, side * 5.7f * S, Rng(-1.3f, 1.3f), Rng(-0.4f, 0)), Yaw(), Rng(0.9f, 1.3f));
                     break;
             }
-            for (int k = 0; k < 2; k++) SmallTrashAt(Around(d, a, side * 4.6f, Rng(-2f, 2f), Rng(-1f, 1f)));
+            for (int k = 0; k < 2; k++) SmallTrashAt(Around(d, a, side * 4.6f * S, Rng(-2f, 2f), Rng(-1f, 1f)));
         }
 
         static void Skater(LevelBuilder.RingDef d, float a, float side)
         {
-            for (int k = 0; k < 2 + rnd.Next(2); k++) Prop("Street_Cone", P(d, a + (k * 1.4f - 1.4f) / d.R * Mathf.Rad2Deg, side * 3.6f, 0), Yaw());
-            Prop("Street_Skateboard", Around(d, a, side * 4.6f, Rng(-1, 1), 0), Yaw(), 1.2f);
-            Prop("Street_Sneaker", Around(d, a, side * 5.2f, Rng(-1.5f, 1.5f), 0), Yaw(), 1.4f);
-            if (Chance(0.5f)) Prop("Tech_Boombox", P(d, a + 2f / d.R * Mathf.Rad2Deg, side * 6.0f, 0), Quaternion.LookRotation(-Geo.Out(a) * side));
+            for (int k = 0; k < 2 + rnd.Next(2); k++) Prop("Street_Cone", P(d, a + (k * 1.4f - 1.4f) / d.R * Mathf.Rad2Deg, side * 3.6f * S, 0), Yaw());
+            Prop("Street_Skateboard", Around(d, a, side * 4.6f * S, Rng(-1, 1), 0), Yaw(), 1.2f);
+            Prop("Street_Sneaker", Around(d, a, side * 5.2f * S, Rng(-1.5f, 1.5f), 0), Yaw(), 1.4f);
+            if (Chance(0.5f)) Prop("Tech_Boombox", P(d, a + 2f / d.R * Mathf.Rad2Deg, side * 6.0f * S, 0), Quaternion.LookRotation(-Geo.Out(a) * side));
             WallDecal(d, a, side, Rng(2f, 2.8f), Pick(Graffiti), new Vector2(4.4f, 2.2f));
         }
 
@@ -297,7 +297,7 @@ namespace Sewer
             Vector3 c = Vector3.zero;
             for (int k = 0; k < n; k++)
             {
-                Vector3 p = Around(d, a, side * Rng(2.6f, 5.9f), Rng(-1.5f, 1.5f), 0);
+                Vector3 p = Around(d, a, side * Rng(2.6f, 5.9f) * S, Rng(-1.5f, 1.5f), 0);
                 c += p;
                 Prop("Deco_Mushrooms", p, Yaw(), Rng(0.8f, 1.8f));
             }
@@ -306,9 +306,9 @@ namespace Sewer
 
         static void Party(LevelBuilder.RingDef d, float a, float side)
         {
-            Prop("Deco_Balloons", P(d, a, side * 5.9f, 0), Yaw(), Rng(1.1f, 1.5f));
-            Prop("Tech_Boombox", P(d, a + 1f / d.R * Mathf.Rad2Deg, side * 5.8f, 0), Quaternion.LookRotation(-Geo.Out(a) * side));
-            for (int k = 0; k < 4; k++) SmallTrashAt(Around(d, a, side * 4.8f, Rng(-1.5f, 1.5f), Rng(-0.8f, 0.8f)));
+            Prop("Deco_Balloons", P(d, a, side * 5.9f * S, 0), Yaw(), Rng(1.1f, 1.5f));
+            Prop("Tech_Boombox", P(d, a + 1f / d.R * Mathf.Rad2Deg, side * 5.8f * S, 0), Quaternion.LookRotation(-Geo.Out(a) * side));
+            for (int k = 0; k < 4; k++) SmallTrashAt(Around(d, a, side * 4.8f * S, Rng(-1.5f, 1.5f), Rng(-0.8f, 0.8f)));
         }
 
         // ------------------------------------------------------------ walls / floor / lights
@@ -316,7 +316,7 @@ namespace Sewer
         {
             if (NearOpen(d, a, 4f + size.x * 0.75f)) return;
             size *= DecalBig;
-            if (v + size.y * 0.5f > 6.6f) v = 6.6f - size.y * 0.5f;   // keep inside the wall band
+            if (v + size.y * 0.5f > 6.6f * S) v = 6.6f * S - size.y * 0.5f;   // keep inside the wall band
             if (v - size.y * 0.5f < 0.15f) v = 0.15f + size.y * 0.5f;
             CurvedDecal(d, a, side, v, tex, size, glow, 0.05f + 0.012f * rnd.Next(5), Rng(-3f, 3f));
         }
@@ -403,7 +403,7 @@ namespace Sewer
             else if (roll < 0.60f) WallProp(d, a, side, 0.2f, 1.1f, "Wall_BoardedPlanks", 1.2f);
             else if (roll < 0.66f) WallProp(d, a, side, 0f, 1.0f, "Wall_PlankLean", 1.1f, 0.25f);
             else if (roll < 0.71f) WallProp(d, a, side, 0f, 1.6f, "Wall_Ladder", 1.2f);
-            else if (roll < 0.77f) { WallProp(d, a, side, 0f, 1.0f, "Wall_JunctionBox", 1.2f); AddLight(P(d, a, side * 5.6f, 1.6f), Mat.Hex("#FF2E3A"), 3f, 0.8f); }
+            else if (roll < 0.77f) { WallProp(d, a, side, 0f, 1.0f, "Wall_JunctionBox", 1.2f); AddLight(P(d, a, side * 5.6f * S, 1.6f), Mat.Hex("#FF2E3A"), 3f, 0.8f); }
             else if (roll < 0.84f) WallProp(d, a, side, Rng(2.4f, 3.2f), 0.3f, Pick(Signs), 1.4f);
             else if (roll < 0.88f) WallProp(d, a, side, 0.4f, 0.5f, "Wall_Vent", 1.4f);
             else if (roll < 0.93f) { var g = WallProp(d, a, side, 4.2f, 0.3f, "Wall_LampCage", 1.3f); if (g) AddLight(g.transform.position + g.transform.forward * 0.6f, Mat.Hex("#FFD27A"), 9f, 2.2f); }
@@ -425,38 +425,38 @@ namespace Sewer
 
         static void Laundry(LevelBuilder.RingDef d, float a, float side)
         {
-            float u = side * 5.6f;
+            float u = side * 5.6f * S;
             Prop("Furn_WashingMachine", Around(d, a, u, -0.9f, 0), FaceIn(a, side, 12));
             Prop("Furn_Fridge", Around(d, a, u, 0.4f, 0), FaceIn(a, side, 8));
             if (Chance(0.5f)) Prop("Furn_TV_Stand", Around(d, a, u, 1.9f, 0), FaceIn(a, side, 15));
-            for (int k = 0; k < 2; k++) SmallTrashAt(Around(d, a, side * 4.2f, Rng(-1.5f, 1.5f), 0));
+            for (int k = 0; k < 2; k++) SmallTrashAt(Around(d, a, side * 4.2f * S, Rng(-1.5f, 1.5f), 0));
         }
         static void Bathroom(LevelBuilder.RingDef d, float a, float side)
         {
-            float u = side * 5.4f;
+            float u = side * 5.4f * S;
             Prop("Furn_Bathtub", Around(d, a, u, 0, 0), Quaternion.LookRotation(Tan(a)) * Quaternion.Euler(0, Rng(-8, 8), 0), 1.1f);
             Prop("Furn_Toilet", Around(d, a, u, 1.8f, 0.2f), FaceIn(a, side, 25));
             AddLight(P(d, a, u, 0.8f), Mat.Hex("#7CFF3A"), 4f, 1.2f);
         }
         static void StreetCorner(LevelBuilder.RingDef d, float a, float side)
         {
-            float u = side * 5.6f;
+            float u = side * 5.6f * S;
             Prop("Street_Hydrant", Around(d, a, u, -1.0f, 0), FaceIn(a, side, 40), 1.1f);
             Prop("Street_StopSign", Around(d, a, u, 0.4f, 0.2f), FaceIn(a, side, 30), 1.1f);
-            if (Chance(0.6f)) Prop("Street_Bicycle", Around(d, a, side * 4.4f, 1.6f, 0), Yaw());
-            if (Chance(0.5f)) Prop("Street_WetFloor", Around(d, a, side * 3.4f, -0.4f, 0), Yaw(), 1.2f);
+            if (Chance(0.6f)) Prop("Street_Bicycle", Around(d, a, side * 4.4f * S, 1.6f, 0), Yaw());
+            if (Chance(0.5f)) Prop("Street_WetFloor", Around(d, a, side * 3.4f * S, -0.4f, 0), Yaw(), 1.2f);
         }
         static void VendingSpot(LevelBuilder.RingDef d, float a, float side)
         {
-            var g = Prop("Tech_Vending", Around(d, a, side * 5.7f, 0, 0), FaceIn(a, side, 4), 1.1f);
-            AddLight(P(d, a, side * 4.6f, 1.4f), Mat.Hex("#7DF9FF"), 6f, 2f);
-            for (int k = 0; k < 4; k++) Prop(Pick(new[] { "Trash_Can_Cola", "Trash_Can_Fizz", "Trash_Can_Blast" }), Around(d, a, side * 4.6f, Rng(-1.2f, 1.2f), Rng(-0.6f, 0.6f)), Quaternion.Euler(90, Rng(0, 360), 0), 1.3f);
+            var g = Prop("Tech_Vending", Around(d, a, side * 5.7f * S, 0, 0), FaceIn(a, side, 4), 1.1f);
+            AddLight(P(d, a, side * 4.6f * S, 1.4f), Mat.Hex("#7DF9FF"), 6f, 2f);
+            for (int k = 0; k < 4; k++) Prop(Pick(new[] { "Trash_Can_Cola", "Trash_Can_Fizz", "Trash_Can_Blast" }), Around(d, a, side * 4.6f * S, Rng(-1.2f, 1.2f), Rng(-0.6f, 0.6f)), Quaternion.Euler(90, Rng(0, 360), 0), 1.3f);
         }
         static void SkatePark(LevelBuilder.RingDef d, float a, float side)
         {
-            Prop("Street_QuarterPipe", Around(d, a, side * 5.9f, 0, 0), FaceIn(a, side, 0));
-            Prop("Street_Skateboard", Around(d, a, side * 3.6f, Rng(-1, 1), 0), Yaw(), 1.2f);
-            Prop("Trash_PaintCans", Around(d, a, side * 4.4f, 2.2f, 0), Yaw(), 1.2f);
+            Prop("Street_QuarterPipe", Around(d, a, side * 5.9f * S, 0, 0), FaceIn(a, side, 0));
+            Prop("Street_Skateboard", Around(d, a, side * 3.6f * S, Rng(-1, 1), 0), Yaw(), 1.2f);
+            Prop("Trash_PaintCans", Around(d, a, side * 4.4f * S, 2.2f, 0), Yaw(), 1.2f);
             WallDecal(d, a, side, 3.4f, Pick(Pieces), new Vector2(6.4f, 3.2f));
         }
         static void DrumPile(LevelBuilder.RingDef d, float a, float side)
@@ -464,17 +464,17 @@ namespace Sewer
             int n = 2 + rnd.Next(3);
             for (int k = 0; k < n; k++)
             {
-                var p = Around(d, a, side * 5.4f, (k - n / 2f) * 0.75f, Rng(-0.3f, 0.3f));
+                var p = Around(d, a, side * 5.4f * S, (k - n / 2f) * 0.75f, Rng(-0.3f, 0.3f));
                 if (k == n - 1 && Chance(0.5f)) Prop("Trash_Drum", p + Vector3.up * 0.32f, Quaternion.Euler(90, Rng(0, 360), 0) , 1.1f);
                 else Prop("Trash_Drum", p, Yaw(), 1.1f);
             }
-            AddLight(P(d, a, side * 5f, 1.4f), Mat.Hex("#7CFF3A"), 4f, 1f);
+            AddLight(P(d, a, side * 5f * S, 1.4f), Mat.Hex("#7CFF3A"), 4f, 1f);
         }
         static void LostStuff(LevelBuilder.RingDef d, float a, float side)
         {
             string[] pool = { "Trash_Suitcase", "Trash_VHSBox", "Trash_Umbrella", "Deco_Gnome", "Trash_PaintCans", "Furn_OfficeChair" };
             int n = 2 + rnd.Next(2);
-            for (int k = 0; k < n; k++) Prop(Pick(pool), Around(d, a, side * Rng(4.4f, 5.6f), Rng(-2f, 2f), 0), Yaw(), Rng(1.0f, 1.3f));
+            for (int k = 0; k < n; k++) Prop(Pick(pool), Around(d, a, side * Rng(4.4f, 5.6f) * S, Rng(-2f, 2f), 0), Yaw(), Rng(1.0f, 1.3f));
         }
 
         static void NeonSign(LevelBuilder.RingDef d, float a, float side)

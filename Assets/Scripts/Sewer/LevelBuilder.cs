@@ -25,14 +25,17 @@ namespace Sewer
     public partial class LevelBuilder
     {
         // ---- tunnel cross-section
-        public const float TunnelR = 7.5f;       // pipe radius (15 m diameter)
-        public const float TunnelC = 3.5f;       // pipe center above walkway
-        public const float ChannelHalf = 2f, ChannelDepth = 0.45f;
-        public const float WalkU = 4.3f;         // walkway center offset from pipe axis
+        // 1.5x the old 15 m pipe; radius picked so the vault is a whole number of brick rows (105 rows of the 3.5 m brick tile)
+        public const float TunnelR = 11.169863f;   // pipe radius (~22 m diameter)
+        public const float TunnelC = 5.212603f;    // pipe center above walkway
+        public const float S = TunnelR / 7.5f;     // scale vs the original tunnel (for hand-placed positions)
+        public const float ChannelHalf = 3f, ChannelDepth = 1.3f;
+        public const float WaterV = -0.35f;        // water surface: a bit below the walkways, ~waist deep in the channel
+        public const float WalkU = 6.45f;          // walkway center offset from pipe axis
         // ---- passages (doors / connectors / landing tunnels)
         const float PassR = 3.3f, PassC = 1.6f;
         const float HoleHalf = 4.6f, HoleTop = 5.6f;
-        const float WallU = 6.7f;                // where the pipe wall is at walkway height
+        public const float WallU = 9.879f;         // where the pipe wall is at walkway height = sqrt(R^2 - C^2)
         const float ShaftR = 3.8f;
         const float RoomH = 12f;
 
@@ -47,9 +50,9 @@ namespace Sewer
         {
             new RingDef { R = 170, Y = 0,   RoomR = 145,  RoomRadius = 10, Arrivals = new float[0],
                 Rooms = new[] { (0f, RoomKind.Gate), (90f, RoomKind.Optional), (180f, RoomKind.Gate), (270f, RoomKind.Optional) } },
-            new RingDef { R = 115, Y = -25, RoomR = 80,   RoomRadius = 10, Arrivals = new[] { 0f, 180f },
+            new RingDef { R = 115, Y = -25, RoomR = 85,   RoomRadius = 10, Arrivals = new[] { 0f, 180f },
                 Rooms = new[] { (90f, RoomKind.Gate), (210f, RoomKind.Optional), (330f, RoomKind.Optional) } },
-            new RingDef { R = 45,  Y = -50, RoomR = 27.5f, RoomRadius = 7.5f, Arrivals = new[] { 90f },
+            new RingDef { R = 50,  Y = -50, RoomR = 27.5f, RoomRadius = 7.5f, Arrivals = new[] { 90f },
                 Rooms = new[] { (0f, RoomKind.Gate), (90f, RoomKind.Optional), (180f, RoomKind.Gate), (270f, RoomKind.Optional) } },
         };
         public const float ArenaY = -75f, ArenaR = 34f, ArenaH = 20f;
@@ -191,8 +194,8 @@ namespace Sewer
             var ring = new GameObject($"Ring{i + 1}").transform;
             ring.SetParent(root, false);
             // 47 / 141 vault segments: the fine profile (one segment = half a brick) shares every vertex of the coarse one
-            var prof = MeshKit.SewerProfile(TunnelR, TunnelC, ChannelHalf, ChannelDepth, 47);
-            var fineProf = MeshKit.SewerProfile(TunnelR, TunnelC, ChannelHalf, ChannelDepth, 141);
+            var prof = MeshKit.SewerProfile(TunnelR, TunnelC, ChannelHalf, ChannelDepth, 70);
+            var fineProf = MeshKit.SewerProfile(TunnelR, TunnelC, ChannelHalf, ChannelDepth, 210);
             var mats = new[] { mBrick, mConcrete, mStone };
 
             bool Hole(float a, Vector2 mid)
@@ -225,7 +228,7 @@ namespace Sewer
             }
             for (float a = 0; a < 360f - 0.01f; a += chunk)
             {
-                var w = MeshKit.RingStrip($"Water{i + 1}_{a:0}", d.R, d.Y - 0.15f, ChannelHalf, a, a + chunk, 3f);
+                var w = MeshKit.RingStrip($"Water{i + 1}_{a:0}", d.R, d.Y + WaterV, ChannelHalf, a, a + chunk, 3f);
                 MeshKit.MeshObject(ring, $"Water_{a:0}", w, new[] { mWater }, false).AddComponent<WaterFlow>();
             }
 
@@ -236,24 +239,24 @@ namespace Sewer
             // pipes along the vault, split around openings
             foreach (var (a0, a1) in ArcsBetween(i, 7f))
             {
-                var p1 = MeshKit.SweepRing("PipeHi", MeshKit.PipeProfile(new Vector2(5.3f, 7.8f), 0.45f, 12), d.R, d.Y, a0, a1, 3f, 1);
+                var p1 = MeshKit.SweepRing("PipeHi", MeshKit.PipeProfile(new Vector2(5.3f * S, 7.8f * S), 0.6f, 12), d.R, d.Y, a0, a1, 3f, 1);
                 MeshKit.MeshObject(ring, "PipeHi", p1, new[] { mCopper }, false);
                 // chunky cartoon flanges on the big pipe
                 int fl = Mathf.Max(1, Mathf.FloorToInt((a1 - a0) * Mathf.Deg2Rad * d.R / 9f));
                 for (int f = 0; f <= fl; f++)
                 {
                     float fa = Mathf.Lerp(a0, a1, (float)f / fl);
-                    var fg = Geo.Prim(PrimitiveType.Cylinder, ring, "Flange", Geo.Polar(fa, d.R + 5.3f, d.Y + 7.8f), new Vector3(1.25f, 0.14f, 1.25f), mCopper);
+                    var fg = Geo.Prim(PrimitiveType.Cylinder, ring, "Flange", Geo.Polar(fa, d.R + 5.3f * S, d.Y + 7.8f * S), new Vector3(1.6f, 0.16f, 1.6f), mCopper);
                     fg.transform.rotation = Quaternion.FromToRotation(Vector3.up, Tangent(fa));
                 }
-                var p2 = MeshKit.SweepRing("PipeLo", MeshKit.PipeProfile(new Vector2(-6.15f, 5.7f), 0.28f, 10), d.R, d.Y, a0, a1, 3f, 1);
+                var p2 = MeshKit.SweepRing("PipeLo", MeshKit.PipeProfile(new Vector2(-6.15f * S, 5.7f * S), 0.36f, 10), d.R, d.Y, a0, a1, 3f, 1);
                 MeshKit.MeshObject(ring, "PipeLo", p2, new[] { mTeal }, false);
-                var p3 = MeshKit.SweepRing("PipeHi2", MeshKit.PipeProfile(new Vector2(-4.6f, 8.6f), 0.35f, 10), d.R, d.Y, a0, a1, 3f, 1);
+                var p3 = MeshKit.SweepRing("PipeHi2", MeshKit.PipeProfile(new Vector2(-4.6f * S, 8.6f * S), 0.45f, 10), d.R, d.Y, a0, a1, 3f, 1);
                 MeshKit.MeshObject(ring, "PipeHi2", p3, new[] { mMetal }, false);
             }
 
             // ceiling lamps
-            int lamps = Mathf.FloorToInt(2 * Mathf.PI * d.R / 22f);
+            int lamps = Mathf.FloorToInt(2 * Mathf.PI * d.R / 20f);
             for (int k = 0; k < lamps; k++)
             {
                 float a = 360f * k / lamps;
@@ -261,7 +264,7 @@ namespace Sewer
                 Quaternion rot = Quaternion.LookRotation(Tangent(a));
                 Geo.TBox(ring, "LampHousing", Geo.Polar(a, d.R, d.Y + TunnelC + TunnelR - 0.5f), rot, new Vector3(0.9f, 0.35f, 2.2f), mMetal, false);
                 Geo.TBox(ring, "LampGlow", Geo.Polar(a, d.R, d.Y + TunnelC + TunnelR - 0.72f), rot, new Vector3(0.6f, 0.1f, 1.9f), mLamp, false);
-                Geo.PointLight(ring, Geo.Polar(a, d.R, d.Y + TunnelC + TunnelR - 1.6f), lampColor, 24f, 8f);
+                Geo.PointLight(ring, Geo.Polar(a, d.R, d.Y + TunnelC + TunnelR - 1.6f), lampColor, 32f, 10f);
             }
 
             // wall outlets with grates every ~45 m on the outer wall
@@ -271,19 +274,19 @@ namespace Sewer
                 float a = 360f * (k + 0.3f) / outs;
                 if (NearOpening(i, a, 10f)) continue;
                 Vector3 o = Geo.Out(a);
-                var outlet = Geo.Prim(PrimitiveType.Cylinder, ring, "Outlet", Geo.Polar(a, d.R + 6.95f, d.Y + 2.2f), new Vector3(2f, 0.7f, 2f), mRust);
+                var outlet = Geo.Prim(PrimitiveType.Cylinder, ring, "Outlet", Geo.Polar(a, d.R + 6.95f * S, d.Y + 2.2f * S), new Vector3(2f, 0.7f, 2f), mRust);
                 outlet.transform.rotation = Quaternion.LookRotation(o) * Quaternion.Euler(90, 0, 0);
-                var hole = Geo.Prim(PrimitiveType.Cylinder, ring, "OutletDark", Geo.Polar(a, d.R + 6.22f, d.Y + 2.2f), new Vector3(1.6f, 0.02f, 1.6f), mDark);
+                var hole = Geo.Prim(PrimitiveType.Cylinder, ring, "OutletDark", Geo.Polar(a, d.R + 6.95f * S - 0.72f, d.Y + 2.2f * S), new Vector3(1.6f, 0.02f, 1.6f), mDark);
                 hole.transform.rotation = outlet.transform.rotation;
                 for (int b = -2; b <= 2; b++)
-                    Geo.TBox(ring, "OutletBar", Geo.Polar(a, d.R + 6.15f, d.Y + 2.2f) + Tangent(a) * (b * 0.3f), Quaternion.LookRotation(o),
+                    Geo.TBox(ring, "OutletBar", Geo.Polar(a, d.R + 6.95f * S - 0.8f, d.Y + 2.2f * S) + Tangent(a) * (b * 0.3f), Quaternion.LookRotation(o),
                         new Vector3(0.08f, 1.6f, 0.08f), mMetal, false);
                 if (k % 2 == 0)
                 {
                     // toxic slime pouring out and flowing to the channel
-                    Geo.Prim(PrimitiveType.Cylinder, ring, "SlimeFall", Geo.Polar(a, d.R + 6.05f, d.Y + 1.0f), new Vector3(0.5f, 1.05f, 0.5f), mSlime);
-                    Geo.TBox(ring, "SlimeFlow", Geo.Polar(a, d.R + 4.1f, d.Y + 0.02f), Quaternion.LookRotation(o), new Vector3(0.8f, 0.04f, 4.1f), mWater, false);
-                    Geo.PointLight(ring, Geo.Polar(a, d.R + 5.2f, d.Y + 0.8f), Mat.Hex("#7CFF3A"), 6f, 2f);
+                    Geo.Prim(PrimitiveType.Cylinder, ring, "SlimeFall", Geo.Polar(a, d.R + 6.95f * S - 0.85f, d.Y + 1.25f), new Vector3(0.5f, 1.3f, 0.5f), mSlime);
+                    Geo.TBox(ring, "SlimeFlow", Geo.Polar(a, d.R + (WallU + ChannelHalf) / 2, d.Y + 0.02f), Quaternion.LookRotation(o), new Vector3(0.8f, 0.04f, WallU - ChannelHalf), mWater, false);
+                    Geo.PointLight(ring, Geo.Polar(a, d.R + 5.2f * S, d.Y + 0.8f), Mat.Hex("#7CFF3A"), 6f, 2f);
                 }
             }
 
@@ -295,7 +298,7 @@ namespace Sewer
             {
                 float a = (float)rnd.NextDouble() * 360f;
                 if (NearOpening(i, a, 10f) || (i == 0 && NearSpawn(a, 6f))) continue;
-                float u = (rnd.NextDouble() > 0.5 ? 1 : -1) * (5.6f - (float)rnd.NextDouble() * 0.6f);
+                float u = (rnd.NextDouble() > 0.5 ? 1 : -1) * (5.6f - (float)rnd.NextDouble() * 0.6f) * S;
                 Vector3 p = Geo.Polar(a, d.R + u, d.Y);
                 if (rnd.NextDouble() < 0.55) Barrel(ring, p);
                 else Crate(ring, p, Quaternion.Euler(0, (float)rnd.NextDouble() * 360, 0));

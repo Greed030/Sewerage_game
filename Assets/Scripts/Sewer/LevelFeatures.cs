@@ -26,6 +26,19 @@ namespace Sewer
 
         static float FeatureHalf(FeatureKind k) => k == FeatureKind.Divider ? DividerHalf + 1f : 2f;
 
+        /// <summary>Is this point in a ring's toxic channel water? Returns the water surface height.</summary>
+        public static bool InWater(Vector3 p, out float surface)
+        {
+            surface = 0;
+            float r = new Vector2(p.x, p.z).magnitude;
+            foreach (var d in Rings)
+            {
+                if (p.y < d.Y - ChannelDepth - 0.5f || p.y > d.Y + WaterV + 0.05f) continue;
+                if (Mathf.Abs(r - d.R) < ChannelHalf) { surface = d.Y + WaterV; return true; }
+            }
+            return false;
+        }
+
         public static int RingIndex(RingDef d)
         {
             for (int i = 0; i < Rings.Length; i++) if (Mathf.Approximately(Rings[i].R, d.R)) return i;
@@ -65,7 +78,7 @@ namespace Sewer
                     Breaches.Add(new Breach
                     {
                         Ring = i, Angle = a, Side = br.NextDouble() < 0.5 ? 1 : -1,
-                        Half = 1.3f + (float)br.NextDouble() * 1.1f, V0 = 0.9f, V1 = 3.0f + (float)br.NextDouble() * 1.0f
+                        Half = 1.7f + (float)br.NextDouble() * 1.5f, V0 = 1.0f, V1 = 3.6f + (float)br.NextDouble() * 1.6f
                     });
                     placed++;
                 }
@@ -258,6 +271,7 @@ namespace Sewer
             }
             foreach (var b in Breaches) if (b.Ring == i) BreachDressing(fx, i, d, b);
             CollapsePiles(fx, i, d);
+            Planks(fx, i, d);
             CeilingPipes(fx, i, d);
             Cables(fx, i, d);
         }
@@ -284,7 +298,7 @@ namespace Sewer
             Vector3 O = Geo.Polar(a, d.R, d.Y), t = Tangent(a), o = Geo.Out(a);
             Quaternion rot = Quaternion.LookRotation(t);
             Vector3 P(float u, float v, float z = 0) => O + o * u + Vector3.up * v + t * z;
-            const float fanV = 6.0f, fr = 3.0f, thick = 1.0f;
+            const float fanV = 6.0f * S, fr = 3.0f * S, thick = 1.2f;
 
             var wall = new Batch(); var trim = new Batch();
             var holes = new List<(float u, float v, float r, float floor)> { (0, fanV, fr, -9f), (-WalkU, DoorC, DoorR, 0f), (WalkU, DoorC, DoorR, 0f) };
@@ -293,7 +307,7 @@ namespace Sewer
             foreach (float s in new[] { -1f, 1f })
             {
                 ArchRing(trim, mChamber, P, rot, s * WalkU, DoorC, DoorR + 0.3f, 12, -32f, 212f, thick + 0.4f);
-                trim.Box(mConcrete, P(s * WalkU, 0.05f), rot, new Vector3(2.8f, 0.1f, thick + 0.6f));
+                trim.Box(mConcrete, P(s * WalkU, 0.05f), rot, new Vector3(3.4f, 0.1f, thick + 0.6f));
             }
             // guard grills on both faces of the duct
             for (int k = -3; k <= 3; k++)
@@ -320,7 +334,7 @@ namespace Sewer
             // fan: hub + 5 twisted blades, spinning
             var fan = new GameObject("Fan").transform; fan.SetParent(go, false);
             fan.SetPositionAndRotation(P(0, fanV), rot);
-            var hub = Geo.Prim(PrimitiveType.Cylinder, fan, "Hub", Vector3.zero, new Vector3(1.1f, 0.35f, 1.1f), mRust);
+            var hub = Geo.Prim(PrimitiveType.Cylinder, fan, "Hub", Vector3.zero, new Vector3(1.6f, 0.45f, 1.6f), mRust);
             hub.transform.localRotation = Quaternion.Euler(90, 0, 0);
             float len = fr - 0.75f;
             for (int k = 0; k < 5; k++)
@@ -331,11 +345,11 @@ namespace Sewer
                 bl.transform.localRotation = br * Quaternion.AngleAxis(28f, Vector3.up);
             }
             fan.gameObject.AddComponent<FanSpin>().Speed = 55f + (a % 30f);
-            Geo.PointLight(go, P(0, fanV, -3f), Mat.Hex("#FFD08A"), 13f, 4f);
-            Geo.PointLight(go, P(0, fanV, 3f), Mat.Hex("#FFD08A"), 13f, 4f);
+            Geo.PointLight(go, P(0, fanV, -3.5f), Mat.Hex("#FFD08A"), 18f, 5f);
+            Geo.PointLight(go, P(0, fanV, 3.5f), Mat.Hex("#FFD08A"), 18f, 5f);
         }
 
-        const float DoorR = 1.95f, DoorC = 1.5f;   // round doorway: circle cut by the floor (2.6 m wide at the floor, 3.45 m high)
+        const float DoorR = 2.3f, DoorC = 1.6f;    // round doorway: circle cut by the floor (3.3 m wide at the floor, 3.9 m high)
 
         /// <summary>Brick wall filling the tunnel cross-section (0.25 m rows) with round holes; a hole never goes below its floor.</summary>
         static void HoledWall(Batch wall, Material m, System.Func<float, float, float, Vector3> P, Quaternion rot, float thick, List<(float u, float v, float r, float floor)> holes)
@@ -375,31 +389,105 @@ namespace Sewer
             }
         }
 
-        // ------------------------------------------------------------ climb wall: round hole up high, a ledge in front to climb onto
+        // ------------------------------------------------------------ climb wall: a tall ledge across the whole tunnel with a broken railing,
+        // a crate staircase up to it (two climbs) and a round hole in the wall above the ledge
         void ClimbBulkhead(Transform parent, RingDef d, float a)
         {
             var go = new GameObject($"ClimbBulkhead_{a:0}").transform; go.SetParent(parent, false);
             Vector3 O = Geo.Polar(a, d.R, d.Y), t = Tangent(a), o = Geo.Out(a);
             Quaternion rot = Quaternion.LookRotation(t);
             Vector3 P(float u, float v, float z = 0) => O + o * u + Vector3.up * v + t * z;
-            const float thick = 1.0f, ledgeH = 2.1f, hr = 1.55f, hc = ledgeH + 0.95f, depth = 1.7f;
-            float hu = (a % 2f) < 1f ? WalkU : -WalkU;                  // which walkway gets the hole
-            var wall = new Batch(); var stone = new Batch();
-            HoledWall(wall, mBrick, P, rot, thick, new List<(float, float, float, float)> { (hu, hc, hr, ledgeH) });
-            ArchRing(stone, mChamber, P, rot, hu, hc, hr + 0.3f, 14, -28f, 208f, thick + 0.4f);
-            // ledges on both sides + the sill through the wall, all at ledge height
-            foreach (float z in new[] { -1f, 1f })
+            var rr = new System.Random((int)a * 17 + 3);
+            float Rf(float x, float y) => x + (y - x) * (float)rr.NextDouble();
+            const float thick = 1.2f, ledgeH = 4.4f, depth = 2.8f, hr = 1.75f, hc = ledgeH + 1.1f;
+            float route = (a % 2f) < 1f ? WalkU : -WalkU;               // the walkway with the crate staircase
+            var wall = new Batch(); var stone = new Batch(); var rail = new Batch(); var wood = new Batch();
+            HoledWall(wall, mBrick, P, rot, thick, new List<(float, float, float, float)> { (0, hc, hr, ledgeH) });
+            ArchRing(stone, mChamber, P, rot, 0, hc, hr + 0.3f, 16, -24f, 204f, thick + 0.4f);
+            stone.Box(mConcrete, P(0, ledgeH + 0.06f, 0), rot, new Vector3(3.6f, 0.12f, thick + 0.02f));
+
+            float lw = WallAt(ledgeH);                                  // the ledge spans wall to wall
+            foreach (float side in new[] { -1f, 1f })
             {
-                stone.Box(mChamber, P(hu, ledgeH / 2, z * (thick / 2 + depth / 2)), rot, new Vector3(3.6f, ledgeH, depth));
-                stone.Box(mConcrete, P(hu, ledgeH + 0.06f, z * (thick / 2 + depth / 2)), rot, new Vector3(3.8f, 0.12f, depth + 0.1f));
-                // a couple of loose bricks / a crate-sized step look on the ledge face
-                stone.Box(mBrick, P(hu + 1.2f * z, 0.3f, z * (thick / 2 + depth + 0.25f)), rot * Quaternion.Euler(0, 12f * z, 0), new Vector3(0.9f, 0.6f, 0.5f));
+                float zc = side * (thick / 2 + depth / 2), zf = side * (thick / 2 + depth);   // ledge centre / front edge
+                // the ledge itself (sits on the walkways, bridges the channel: the water flows underneath)
+                stone.Box(mChamber, P(0, ledgeH / 2, zc), rot, new Vector3(2 * lw + 0.6f, ledgeH, depth));
+                stone.Box(mConcrete, P(0, ledgeH + 0.07f, zc), rot, new Vector3(2 * lw + 0.6f, 0.14f, depth + 0.12f));
+                // crate staircase: 1.3 m crates, then a 2.6 m stack, then the 4.4 m ledge (each step needs a climb)
+                float zs = zf + side * 0.95f;
+                wood.Box(mWood, P(route, 1.3f, zs), rot * Quaternion.Euler(0, Rf(-4, 4), 0), new Vector3(2.0f, 2.6f, 1.9f));
+                wood.Box(mWood, P(route, 0.65f, zs + side * 1.9f), rot * Quaternion.Euler(0, Rf(-8, 8), 0), new Vector3(1.8f, 1.3f, 1.8f));
+                wood.Box(mWood, P(route + Mathf.Sign(route) * -1.7f, 0.45f, zs + side * 0.6f), rot * Quaternion.Euler(0, Rf(10, 35), 0), new Vector3(0.9f, 0.9f, 0.9f));
+
+                // broken railing along the ledge front; open where the staircase arrives
+                float ry = ledgeH + 0.14f, ze = zf - side * 0.12f;
+                float gap0 = route - 1.4f, gap1 = route + 1.4f;
+                float px = -lw + 0.4f, pend = lw - 0.3f;
+                for (int guard = 0; px < pend - 0.01f && guard < 40; guard++)
+                {
+                    float nx = Mathf.Min(px + 1.5f, pend);
+                    bool inGap(float x) => x > gap0 && x < gap1;
+                    bool missing = rr.NextDouble() < 0.12;
+                    if (!inGap(px) && !missing)
+                    {
+                        float lean = rr.NextDouble() < 0.2 ? Rf(-25, 25) : Rf(-4, 4);
+                        rail.Box(mRust, P(px, ry + 0.55f, ze), rot * Quaternion.Euler(lean * 0.4f, 0, lean), new Vector3(0.09f, 1.1f, 0.09f));
+                    }
+                    if (!inGap(px) && !inGap(nx) && !missing)
+                    {
+                        if (rr.NextDouble() < 0.82) rail.Box(mRust, P((px + nx) / 2, ry + 1.05f, ze), rot, new Vector3(nx - px, 0.07f, 0.07f));
+                        if (rr.NextDouble() < 0.6) rail.Box(mRust, P((px + nx) / 2, ry + 0.55f, ze), rot, new Vector3(nx - px, 0.06f, 0.06f));
+                        else rail.Box(mRust, P((px + nx) / 2, ry + 0.45f, ze), rot * Quaternion.Euler(0, 0, Rf(-30, 30)), new Vector3(nx - px, 0.06f, 0.06f));   // hanging loose
+                    }
+                    px = nx;
+                }
+                // bent rail ends at the gap
+                rail.Box(mRust, P(gap0 + 0.3f, ry + 0.9f, ze - side * 0.2f), rot * Quaternion.Euler(-side * 35f, 0, 25f), new Vector3(0.9f, 0.07f, 0.07f));
+                rail.Box(mRust, P(gap1 - 0.3f, ry + 0.7f, ze - side * 0.2f), rot * Quaternion.Euler(-side * 40f, 0, -30f), new Vector3(0.8f, 0.07f, 0.07f));
+                Geo.PointLight(go, P(0, ledgeH + 2.0f, side * (thick / 2 + 2.0f)), lampColor, 14f, 4f);
             }
-            stone.Box(mConcrete, P(hu, ledgeH + 0.06f, 0), rot, new Vector3(2.9f, 0.12f, thick + 0.02f));
             wall.Flush(go, "ClimbWall", true);
             stone.Flush(go, "ClimbLedges", true);
-            Geo.PointLight(go, P(hu, ledgeH + 1.2f, -2.2f), lampColor, 11f, 3.5f);
-            Geo.PointLight(go, P(hu, ledgeH + 1.2f, 2.2f), lampColor, 11f, 3.5f);
+            rail.Flush(go, "ClimbRailing", true);
+            wood.Flush(go, "ClimbCrates", true);
+        }
+
+        // ------------------------------------------------------------ planks over the channel (walk across) + some drifting in the water
+        void Planks(Transform parent, int i, RingDef d)
+        {
+            var rr = new System.Random(500 + i);
+            float Rf(float x, float y) => x + (y - x) * (float)rr.NextDouble();
+            var solid = new Batch(); var loose = new Batch();
+            float circ = 2 * Mathf.PI * d.R, s = Rf(5, 15);
+            while (s < circ)
+            {
+                float a = s / d.R * Mathf.Rad2Deg;
+                s += Rf(16f, 30f);
+                if (NearOpening(i, a, 6f) || (i == 0 && NearSpawn(a, 4f))) continue;
+                Vector3 t = Tangent(a);
+                Quaternion across = Quaternion.LookRotation(Geo.Out(a));
+                int n = rr.NextDouble() < 0.45 ? 2 : 1;
+                for (int k = 0; k < n; k++)
+                {
+                    float w = Rf(0.5f, 0.85f), z = (k - (n - 1) * 0.5f) * (w + 0.12f);
+                    Vector3 c = L(d, a, Rf(-0.3f, 0.3f), 0.07f) + t * z;
+                    Quaternion r = across * Quaternion.Euler(Rf(-1.5f, 1.5f), Rf(-9, 9), 0);
+                    if (rr.NextDouble() < 0.18 && n == 1)
+                    {
+                        // broken: half a plank on the edge, the other half dipping into the water
+                        float sg = rr.NextDouble() < 0.5 ? 1 : -1;
+                        solid.Box(mWood, L(d, a, sg * (ChannelHalf - 0.6f), 0.07f), r, new Vector3(w, 0.12f, 2.6f));
+                        loose.Box(mWood, L(d, a, -sg * 0.8f, -0.5f), across * Quaternion.Euler(sg * 18f, Rf(-15, 15), 0), new Vector3(w, 0.12f, 3.2f));
+                        continue;
+                    }
+                    solid.Box(mWood, c, r, new Vector3(w, 0.12f, 2 * ChannelHalf + 1.3f));
+                    if (rr.NextDouble() < 0.4) solid.Box(mWood, c + Vector3.up * 0.08f + t * Rf(-0.1f, 0.1f), r * Quaternion.Euler(0, Rf(-40, 40), 0), new Vector3(w * 0.8f, 0.06f, 1.6f));
+                }
+                if (rr.NextDouble() < 0.35)   // a loose plank floating nearby
+                    loose.Box(mWood, L(d, a + Rf(4, 9) / d.R * Mathf.Rad2Deg, Rf(-1.5f, 1.5f), WaterV - 0.02f), Quaternion.LookRotation(t) * Quaternion.Euler(0, Rf(-50, 50), 0), new Vector3(0.6f, 0.1f, Rf(1.6f, 2.8f)));
+            }
+            solid.Flush(parent, "Planks", true);
+            loose.Flush(parent, "PlanksLoose", false);
         }
 
         // ------------------------------------------------------------ grate bulkhead with a broken gap and an open gate
@@ -414,7 +502,7 @@ namespace Sewer
             float broken0 = WalkU - 1.3f, broken1 = WalkU + 1.2f;      // +side: bent bars, squeeze through
             float gate0 = -WalkU - 1.3f, gate1 = -WalkU + 1.3f;        // -side: open gate
             var rr = new System.Random((int)a * 31 + 5);
-            for (float u = -7.2f; u <= 7.21f; u += 0.42f)
+            for (float u = -(TunnelR - 0.3f); u <= TunnelR - 0.29f; u += 0.42f)
             {
                 float top = TunnelC + Mathf.Sqrt(Mathf.Max(0, TunnelR * TunnelR - u * u)) + 0.1f;
                 float bot = Mathf.Abs(u) < ChannelHalf ? -ChannelDepth : (Mathf.Abs(u) > WallU ? TunnelC - Mathf.Sqrt(Mathf.Max(0, TunnelR * TunnelR - u * u)) : 0f);
@@ -429,7 +517,7 @@ namespace Sewer
                 if (u > gate0 && u < gate1) { bars.Box(mRust, P(u, (top + gateTop) / 2), rot, new Vector3(0.1f, top - gateTop, 0.1f)); continue; }
                 bars.Box(mRust, P(u, (top + bot) / 2), rot, new Vector3(0.1f, top - bot, 0.1f));
             }
-            foreach (float v in new[] { 1.0f, gateTop, 6.6f, 9.1f })
+            foreach (float v in new[] { 1.0f, gateTop, 6.6f * S, 9.1f * S, 12.4f * S })
             {
                 float w = WallAt(v) + 0.1f;
                 var iv = new List<(float, float)> { (-w, w) };
@@ -438,7 +526,7 @@ namespace Sewer
                 foreach (var (s0, s1) in iv) bars.Box(mRust, P((s0 + s1) / 2, v), rot, new Vector3(s1 - s0, 0.16f, 0.16f));
             }
             // heavy posts
-            foreach (float u in new[] { -2.3f, 2.3f, gate0 - 0.15f, gate1 + 0.15f })
+            foreach (float u in new[] { -(ChannelHalf + 0.3f), ChannelHalf + 0.3f, gate0 - 0.15f, gate1 + 0.15f })
             {
                 float top = TunnelC + Mathf.Sqrt(TunnelR * TunnelR - u * u);
                 float bot = Mathf.Abs(u) < ChannelHalf ? -ChannelDepth : 0f;
@@ -459,7 +547,7 @@ namespace Sewer
             foreach (float y in new[] { 0.2f, 1.9f, gateTop - 0.15f }) lb.Box(mMetal, leaf.TransformPoint(new Vector3(lw / 2, y, 0)), leaf.rotation, new Vector3(lw, 0.14f, 0.14f));
             lb.Flush(go, "GateLeafMesh", true);
             Object.DestroyImmediate(leaf.gameObject);
-            Geo.PointLight(go, P(0, 7f, -2.5f), lampColor, 14f, 3f);
+            Geo.PointLight(go, P(0, 7f * S, -2.5f), lampColor, 18f, 4f);
         }
 
         // ------------------------------------------------------------ split path: a dividing wall on pillars over the channel
@@ -470,7 +558,7 @@ namespace Sewer
             float a0 = a - half, a1 = a + half;
             var wall = new Batch(); var stone = new Batch();
             int segs = Mathf.CeilToInt(2 * DividerHalf / 2f);
-            const float bottom = 1.4f, top = 11.05f, th = 1.0f;
+            const float bottom = 1.4f, top = TunnelC + TunnelR + 0.05f, th = 1.2f;
             float segLen = 2 * DividerHalf / segs;
             for (int k = 0; k < segs; k++)
             {
@@ -478,7 +566,7 @@ namespace Sewer
                 Quaternion r = Quaternion.LookRotation(Tangent(am));
                 wall.Box(mBrick, L(d, am, 0, (bottom + top) / 2), r, new Vector3(th, top - bottom, segLen + 0.06f));
                 stone.Box(mChamber, L(d, am, 0, bottom + 0.15f), r, new Vector3(th + 0.25f, 0.35f, segLen + 0.06f));
-                stone.Box(mChamber, L(d, am, 0, 6.4f), r, new Vector3(th + 0.18f, 0.25f, segLen + 0.06f));
+                stone.Box(mChamber, L(d, am, 0, 6.4f * S), r, new Vector3(th + 0.18f, 0.25f, segLen + 0.06f));
                 if (k % 2 == 0)
                     stone.Box(mChamber, L(d, Mathf.Lerp(a0, a1, (float)k / segs), 0, (bottom - ChannelDepth) / 2), r, new Vector3(1.25f, bottom + ChannelDepth, 0.9f));
             }
@@ -500,13 +588,13 @@ namespace Sewer
                 foreach (float s in new[] { -1f, 1f })
                 {
                     Vector3 n = Geo.Out(am) * s;
-                    Geo.TBox(go, "WallLamp", L(d, am, s * 0.62f, 5.4f), r, new Vector3(0.3f, 0.35f, 1.2f), mMetal, false);
-                    Geo.TBox(go, "WallLampGlow", L(d, am, s * 0.8f, 5.3f), r, new Vector3(0.06f, 0.2f, 1.0f), mLamp, false);
-                    Geo.PointLight(go, L(d, am, s * 2.0f, 5.0f), lampColor, 13f, 4f);
+                    Geo.TBox(go, "WallLamp", L(d, am, s * 0.72f, 6.2f), r, new Vector3(0.3f, 0.35f, 1.2f), mMetal, false);
+                    Geo.TBox(go, "WallLampGlow", L(d, am, s * 0.9f, 6.1f), r, new Vector3(0.06f, 0.2f, 1.0f), mLamp, false);
+                    Geo.PointLight(go, L(d, am, s * 2.4f, 5.8f), lampColor, 16f, 5f);
                     int seed = Mathf.Abs((int)(a * 7 + s * 3 + k));
                     string tex = k == 1 ? Pieces[seed % Pieces.Length] : Throwups[seed % Throwups.Length];
                     Vector2 size = k == 1 ? new Vector2(6.4f, 3.2f) : new Vector2(3.6f, 1.8f);
-                    PropLib.DecalQuad(go, tex, L(d, am + (k == 1 ? 0 : 2.2f / d.R * Mathf.Rad2Deg), s * 0.515f, k == 1 ? 8.6f : 2.6f), -n, Vector3.up, size);
+                    PropLib.DecalQuad(go, tex, L(d, am + (k == 1 ? 0 : 2.2f / d.R * Mathf.Rad2Deg), s * 0.615f, k == 1 ? 8.6f * S : 2.6f), -n, Vector3.up, size);
                 }
             }
         }
@@ -579,12 +667,12 @@ namespace Sewer
 
             Vector3 P(float u, float v, float z = 0) => L(d, a, s * u, v) + t * z;
             var rub = new Batch();
-            rub.Add(sphereMesh, dirt, P(5.7f, -0.05f), Quaternion.LookRotation(t), new Vector3(1.7f, 0.7f, Rf(1.4f, 2.0f) * b.Half));
+            rub.Add(sphereMesh, dirt, P(WallU - 1.0f, -0.05f), Quaternion.LookRotation(t), new Vector3(1.7f, 0.7f, Rf(1.4f, 2.0f) * b.Half));
             int nb = 16 + rr.Next(10);
             for (int k = 0; k < nb; k++)
             {
-                float u = Rf(3.8f, 6.5f), z = Rf(-b.Half - 1.3f, b.Half + 1.3f);
-                rub.Cube(mBrick, P(u, Rf(0.08f, 0.28f) * (u > 5.2f ? 1.6f : 1f), z), Quaternion.Euler(Rf(-30, 30), Rf(0, 360), Rf(-30, 30)), new Vector3(BrickW * 0.6f, 0.22f, 0.26f) * Rf(0.7f, 1.05f));
+                float u = Rf(WallU - 3.2f, WallU - 0.2f), z = Rf(-b.Half - 1.3f, b.Half + 1.3f);
+                rub.Cube(mBrick, P(u, Rf(0.08f, 0.28f) * (u > WallU - 1.5f ? 1.6f : 1f), z), Quaternion.Euler(Rf(-30, 30), Rf(0, 360), Rf(-30, 30)), new Vector3(BrickW * 0.6f, 0.22f, 0.26f) * Rf(0.7f, 1.05f));
             }
             rub.Flush(go, "Rubble", false);
             if (rr.NextDouble() < 0.45) Geo.PointLight(go, WP(sb, pvC, 0.5f, out _, out _, out _), Mat.Hex(rr.NextDouble() < 0.5 ? "#7CFF3A" : "#B46BFF"), 4f, 1.6f);
@@ -613,10 +701,10 @@ namespace Sewer
                 float s = rr.NextDouble() < 0.5 ? 1 : -1;
                 Vector3 t = Tangent(a), o = Geo.Out(a) * s;
                 Vector3 P(float u, float v, float z = 0) => L(d, a, s * u, v) + t * z;
-                bt.Add(sphereMesh, dirt, P(6.0f, 0f), Quaternion.LookRotation(t), new Vector3(1.8f, 0.55f, Rf(2.0f, 3.4f)));
+                bt.Add(sphereMesh, dirt, P(WallU - 0.9f, 0f), Quaternion.LookRotation(t), new Vector3(1.8f, 0.55f, Rf(2.0f, 3.4f)));
                 int n = 12 + rr.Next(10);
                 for (int k = 0; k < n; k++)
-                    bt.Cube(mBrick, P(Rf(4.4f, 6.5f), Rf(0.08f, 0.35f), Rf(-1.8f, 1.8f)), Quaternion.Euler(Rf(-35, 35), Rf(0, 360), Rf(-35, 35)), new Vector3(0.5f, 0.24f, 0.26f) * Rf(0.7f, 1.05f));
+                    bt.Cube(mBrick, P(Rf(WallU - 3.0f, WallU - 0.2f), Rf(0.08f, 0.35f), Rf(-1.8f, 1.8f)), Quaternion.Euler(Rf(-35, 35), Rf(0, 360), Rf(-35, 35)), new Vector3(0.5f, 0.24f, 0.26f) * Rf(0.7f, 1.05f));
             }
             bt.Flush(parent, "CollapsePiles", false);
         }
@@ -627,8 +715,8 @@ namespace Sewer
             var hang = new Batch();
             var pipes = new (Vector2 c, float r, Material m)[]
             {
-                (new Vector2(2.4f, 10.2f), 0.32f, mRust), (new Vector2(-1.25f, 10.5f), 0.22f, mCopper), (new Vector2(0.95f, 10.55f), 0.15f, mMetal),
-                (new Vector2(3.7f, 9.75f), 0.2f, mTeal), (new Vector2(-3.6f, 9.9f), 0.15f, mCopper), (new Vector2(-6.0f, 7.0f), 0.2f, mRust),
+                (new Vector2(2.4f, 10.2f) * S, 0.42f, mRust), (new Vector2(-1.25f, 10.5f) * S, 0.3f, mCopper), (new Vector2(0.95f, 10.55f) * S, 0.2f, mMetal),
+                (new Vector2(3.7f, 9.75f) * S, 0.26f, mTeal), (new Vector2(-3.6f, 9.9f) * S, 0.2f, mCopper), (new Vector2(-6.0f, 7.0f) * S, 0.26f, mRust),
             };
             foreach (var (a0, a1) in ArcsBetween(i, 7f))
             {
@@ -649,7 +737,7 @@ namespace Sewer
                         hang.Box(mMetal, L(d, a, c.x, (c.y + top) / 2), rot, new Vector3(0.06f, top - c.y, 0.06f));
                         hang.Box(mMetal, L(d, a, c.x, c.y), rot, new Vector3(r * 2 + 0.1f, 0.05f, 0.12f));
                     }
-                    hang.Box(mMetal, L(d, a, -6.0f - 0.45f, 7.0f), rot, new Vector3(0.9f, 0.08f, 0.12f));
+                    hang.Box(mMetal, L(d, a, -6.0f * S - 0.6f, 7.0f * S), rot, new Vector3(1.2f, 0.08f, 0.12f));
                 }
             }
             hang.Flush(parent, "PipeHangers", false);
@@ -671,7 +759,7 @@ namespace Sewer
                 {
                     for (int c = 0; c < 4; c++)
                     {
-                        float v = 6.1f + c * 0.22f, u = s * (WallAt(v) - 0.22f - c * 0.05f), sag = 0.35f + c * 0.12f;
+                        float v = 6.1f * S + c * 0.22f, u = s * (WallAt(v) - 0.22f - c * 0.05f), sag = 0.35f + c * 0.12f;
                         var pts = new List<Vector3>();
                         for (int k = 0; k < spans; k++)
                             for (int q = 0; q < 6; q++)
@@ -686,7 +774,7 @@ namespace Sewer
                     for (int k = 0; k <= spans; k++)
                     {
                         float aa = Mathf.Lerp(a0, a1, (float)k / spans);
-                        clips.Box(mMetal, L(d, aa, s * (WallAt(6.4f) - 0.15f), 6.4f), Quaternion.LookRotation(Tangent(aa)), new Vector3(0.3f, 0.9f, 0.1f));
+                        clips.Box(mMetal, L(d, aa, s * (WallAt(6.4f * S) - 0.15f), 6.4f * S), Quaternion.LookRotation(Tangent(aa)), new Vector3(0.3f, 0.9f, 0.1f));
                     }
                 }
                 // across the vault every ~25 m, plus loose cables hanging from the ceiling
@@ -698,14 +786,14 @@ namespace Sewer
                     var pts = new List<Vector3>();
                     for (int q = 0; q <= 16; q++)
                     {
-                        float tt = q / 16f, u = Mathf.Lerp(-5.8f, 5.8f, tt);
-                        pts.Add(L(d, aa, u, 7.9f - 1.3f * 4 * tt * (1 - tt)));
+                        float tt = q / 16f, u = Mathf.Lerp(-5.8f * S, 5.8f * S, tt);
+                        pts.Add(L(d, aa, u, 7.9f * S - 1.8f * 4 * tt * (1 - tt)));
                     }
                     black.Add(pts, 0.05f);
                     if (rr.NextDouble() < 0.5)
                     {
                         var hangPts = new List<Vector3>();
-                        float hu = (float)rr.NextDouble() * 6f - 3f, ht = TunnelC + Mathf.Sqrt(TunnelR * TunnelR - hu * hu) - 0.1f, hl = 1.8f + (float)rr.NextDouble() * 2f;
+                        float hu = ((float)rr.NextDouble() * 6f - 3f) * S, ht = TunnelC + Mathf.Sqrt(TunnelR * TunnelR - hu * hu) - 0.1f, hl = 1.8f + (float)rr.NextDouble() * 2f;
                         for (int q = 0; q <= 8; q++) { float tt = q / 8f; hangPts.Add(L(d, aa + 3f / d.R * Mathf.Rad2Deg, hu + Mathf.Sin(tt * 2.5f) * 0.25f, ht - hl * tt)); }
                         color.Add(hangPts, 0.045f);
                     }

@@ -37,6 +37,14 @@ namespace Sewer
             if (Current <= 0) Died?.Invoke();
         }
 
+        /// <summary>Quiet damage over time (no hurt flash / shake), e.g. toxic water.</summary>
+        public void Drain(float dmg)
+        {
+            if (Dead || dmg <= 0) return;
+            Current = Mathf.Max(0, Current - dmg);
+            if (Current <= 0) Died?.Invoke();
+        }
+
         public void Heal(float v) => Current = Mathf.Min(Max, Current + v);
 
         void LateUpdate()

@@ -282,11 +282,12 @@ namespace Sewer
                 pose.crouch = pull ? 0.05f : 0.12f;
                 pose.dir = new Vector3(0.3f, 0.9f, 0.3f).normalized;
                 air = 0; rising = falling = 0; dashK = 0;
-                float ph = ct * 3.2f * Mathf.PI * 2;
                 if (pull)
                 {
-                    climbFootL = new Vector3(0, 0.12f + 0.32f * Mathf.Max(0, Mathf.Sin(ph)), 0.26f);
-                    climbFootR = new Vector3(0, 0.12f + 0.32f * Mathf.Max(0, -Mathf.Sin(ph)), 0.26f);
+                    // calm pull-up: feet stay planted on the wall, one small step with the left foot halfway
+                    float step = Mathf.Sin(Mathf.Clamp01(ct / 0.62f) * Mathf.PI);
+                    climbFootL = new Vector3(0, 0.14f + 0.14f * step, 0.24f);
+                    climbFootR = new Vector3(0, 0.08f, 0.22f);
                 }
                 else
                 {

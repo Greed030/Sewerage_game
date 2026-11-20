@@ -35,6 +35,9 @@ namespace Sewer
         bool climbing; float climbT, climbDur;
         Vector3 climbFrom, climbUp, climbTo, climbEdge, climbN;
         public bool Climbing => climbing;
+        // toxic water
+        bool inWater; float waterSurface, nextWaterMsg;
+        ParticleSystem bubbles;
 
         static TrailRenderer MakeTrail(Transform bat, float along, float time, float width, string tex, bool additive, bool main)
         {
@@ -141,6 +144,18 @@ namespace Sewer
                 bool jumpPressed = kb.spaceKey.wasPressedThisFrame || (gp != null && gp.buttonSouth.wasPressedThisFrame);
                 Vector3 want = move.sqrMagnitude > 0.01f ? move : transform.forward;
                 if (jumpPressed && TryClimb(want, 0.9f, 3.0f)) { UpdateClimbAnim(); UpdateInvisVisual(); return; }
+                // in the water: jump climbs out to the nearest bank, and walking into the bank wall climbs out too
+                if (inWater)
+                {
+                    Vector3 flat = new Vector3(transform.position.x, 0, transform.position.z);
+                    float fr = flat.magnitude, best = float.MaxValue; Vector3 bank = Vector3.zero;
+                    foreach (var rd in LevelBuilder.Rings)
+                        if (Mathf.Abs(fr - rd.R) < LevelBuilder.ChannelHalf + 0.5f)
+                        { float du = fr - rd.R; bank = flat.normalized * (du >= 0 ? 1 : -1); best = du; }
+                    if (best < float.MaxValue && ((jumpPressed && TryClimb(bank, 0.6f, 2.2f)) ||
+                        (move.sqrMagnitude > 0.1f && Vector3.Dot(move.normalized, bank) > 0.5f && TryClimb(move, 0.6f, 2.2f))))
+                    { UpdateClimbAnim(); UpdateInvisVisual(); return; }
+                }
                 if (cc.isGrounded && jumpPressed) yVel = 6.2f;
                 // in the air: pushing into a ledge grabs it
                 if (!cc.isGrounded && move.sqrMagnitude > 0.1f && yVel < 4f && TryClimb(move, 0.3f, 2.2f)) { UpdateClimbAnim(); UpdateInvisVisual(); return; }
@@ -151,7 +166,8 @@ namespace Sewer
                     UseAbility();
             }
 
-            float speed = Def.Speed * speedMul * (sprint ? 1.5f : 1f);
+            UpdateWater();
+            float speed = Def.Speed * speedMul * (sprint && !inWater ? 1.5f : 1f) * (inWater ? 0.55f : 1f);
             Vector3 horiz = move * speed;
 
             if (Time.time < dashUntil)
@@ -410,7 +426,7 @@ namespace Sewer
             {
                 var b = br[debugFeature - fs.Length];
                 var bd = LevelBuilder.Rings[b.Ring];
-                Teleport(Geo.Polar(b.Angle, bd.R + b.Side * 2.6f, bd.Y));
+                Teleport(Geo.Polar(b.Angle, bd.R + b.Side * (LevelBuilder.ChannelHalf + 1.2f), bd.Y));
                 transform.rotation = Quaternion.LookRotation(Geo.Out(b.Angle) * b.Side);
                 if (cam0) cam0.Snap(transform.eulerAngles.y);
                 Hud.Message($"F8: wall breach (ring {b.Ring + 1})");
@@ -420,13 +436,58 @@ namespace Sewer
             var d = LevelBuilder.Rings[f.ring];
             float back = (f.kind == FeatureKind.Divider ? 22f : 10f) / d.R * Mathf.Rad2Deg;
             float a = f.angle - back;
-            Vector3 p = Geo.Polar(a, d.R + 2.6f, d.Y);
+            Vector3 p = Geo.Polar(a, d.R + LevelBuilder.WalkU, d.Y);
             Vector3 tan = new Vector3(-Mathf.Sin(a * Mathf.Deg2Rad), 0, Mathf.Cos(a * Mathf.Deg2Rad));
             Teleport(p);
             transform.rotation = Quaternion.LookRotation(tan);
             var cam = FindFirstObjectByType<ThirdPersonCamera>();
             if (cam) cam.Snap(transform.eulerAngles.y);
             Hud.Message($"F8: {f.kind} (ring {f.ring + 1})");
+        }
+
+        // ------------------------------------------------------------ toxic water: waist deep, slows you, slowly hurts, bubbles
+        void UpdateWater()
+        {
+            bool was = inWater;
+            inWater = LevelBuilder.InWater(transform.position, out waterSurface);
+            if (!bubbles) bubbles = MakeBubbles();
+            var em = bubbles.emission;
+            em.rateOverTime = inWater ? 16f : 0f;
+            if (inWater)
+            {
+                bubbles.transform.position = new Vector3(transform.position.x, waterSurface + 0.02f, transform.position.z);
+                Hp.Drain(2.5f * Time.deltaTime);
+                if (!was)
+                {
+                    bubbles.Emit(26);   // splash
+                    if (Time.time > nextWaterMsg) { Hud.Message("Toxic water! Get out — it hurts"); nextWaterMsg = Time.time + 12f; }
+                }
+            }
+        }
+
+        ParticleSystem MakeBubbles()
+        {
+            var g = new GameObject("WaterBubbles");
+            var ps = g.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = ps.main;
+            main.loop = true; main.playOnAwake = false; main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.5f, 1.1f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.1f, 0.45f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.07f, 0.22f);
+            main.startColor = new ParticleSystem.MinMaxGradient(new Color(0.65f, 1f, 0.35f, 0.85f), new Color(0.85f, 1f, 0.6f, 0.9f));
+            main.gravityModifier = -0.05f; main.maxParticles = 200;
+            var em = ps.emission; em.rateOverTime = 0;
+            var sh = ps.shape; sh.shapeType = ParticleSystemShapeType.Circle; sh.radius = 0.6f; sh.rotation = new Vector3(-90, 0, 0);
+            var vel = ps.velocityOverLifetime; vel.enabled = true; vel.space = ParticleSystemSimulationSpace.World;
+            vel.x = new ParticleSystem.MinMaxCurve(-0.15f, 0.15f); vel.y = new ParticleSystem.MinMaxCurve(0.05f, 0.25f); vel.z = new ParticleSystem.MinMaxCurve(-0.15f, 0.15f);
+            var sol = ps.sizeOverLifetime; sol.enabled = true;
+            sol.size = new ParticleSystem.MinMaxCurve(1, new AnimationCurve(new Keyframe(0, 0.4f), new Keyframe(0.8f, 1.1f), new Keyframe(1, 0f)));   // grow, then pop
+            var r = g.GetComponent<ParticleSystemRenderer>();
+            r.sharedMaterial = Fx.FxMat("fx_soft", true);
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            ps.Play();
+            return ps;
         }
 
         // ------------------------------------------------------------ climbing
@@ -443,11 +504,12 @@ namespace Sewer
             if (!Physics.Raycast(feet + Vector3.up * 0.6f, dir, out var wall, r + 0.7f, ClimbMask, QueryTriggerInteraction.Ignore)) return false;
             if (Mathf.Abs(wall.normal.y) > 0.35f) return false;
             Vector3 n = Vector3.ProjectOnPlane(wall.normal, Vector3.up).normalized;
+            if (Vector3.Dot(n, -dir) < 0) n = -n;                                // double-sided meshes can report the back face
             if (Vector3.Dot(n, -dir) < 0.5f) return false;                       // must face the wall
             Vector3 probe = wall.point - n * (r + 0.3f);
             probe.y = feet.y + maxH + 0.4f;
             if (!Physics.Raycast(probe, Vector3.down, out var top, maxH + 0.4f - minH + 0.05f, ClimbMask, QueryTriggerInteraction.Ignore)) return false;
-            if (top.normal.y < 0.7f) return false;
+            if (Mathf.Abs(top.normal.y) < 0.7f) return false;
             float h = top.point.y - feet.y;
             if (h < minH || h > maxH) return false;
             Vector3 dest = top.point + Vector3.up * 0.06f;
@@ -505,8 +567,8 @@ namespace Sewer
             var (ring, ang, side) = list[debugDoor];
             var d = LevelBuilder.Rings[ring];
             float off = 6f / d.R * Mathf.Rad2Deg;
-            Teleport(Geo.Polar(ang - off, d.R + side * 2.0f, d.Y));
-            Vector3 look = Geo.Polar(ang, d.R + side * 7f, d.Y) - transform.position; look.y = 0;
+            Teleport(Geo.Polar(ang - off, d.R + side * (LevelBuilder.ChannelHalf + 1.0f), d.Y));
+            Vector3 look = Geo.Polar(ang, d.R + side * LevelBuilder.WallU, d.Y) - transform.position; look.y = 0;
             transform.rotation = Quaternion.LookRotation(look);
             var cam = FindFirstObjectByType<ThirdPersonCamera>();
             if (cam) cam.Snap(transform.eulerAngles.y);

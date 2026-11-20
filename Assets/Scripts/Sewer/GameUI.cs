@@ -314,10 +314,12 @@ namespace Sewer
             var cam = Camera.main;
             if (!cam) return;
             var d = LevelBuilder.Rings[0];
-            menuAngle += Time.unscaledDeltaTime * 2.2f;
+            // drift back and forth between the fan wall and the grate (never flies through a bulkhead)
+            float swing = Mathf.Sin(Time.unscaledTime * 0.045f);
+            menuAngle = 90f + 17f * swing;
             float a = menuAngle * Mathf.Deg2Rad;
-            Vector3 pos = Geo.Polar(menuAngle, d.R - 1.2f + Mathf.Sin(Time.unscaledTime * 0.3f) * 1.5f, d.Y + 3.6f + Mathf.Sin(Time.unscaledTime * 0.5f) * 0.6f);
-            Vector3 tangent = new Vector3(-Mathf.Sin(a), 0, Mathf.Cos(a));
+            Vector3 pos = Geo.Polar(menuAngle, d.R - 1.2f + Mathf.Sin(Time.unscaledTime * 0.3f) * 1.5f, d.Y + 5f + Mathf.Sin(Time.unscaledTime * 0.5f) * 0.8f);
+            Vector3 tangent = new Vector3(-Mathf.Sin(a), 0, Mathf.Cos(a)) * (Mathf.Cos(Time.unscaledTime * 0.045f) >= 0 ? 1f : -1f);
             Vector3 look = tangent + Vector3.up * (Mathf.Sin(Time.unscaledTime * 0.4f) * 0.08f) + Geo.Out(menuAngle) * Mathf.Sin(Time.unscaledTime * 0.23f) * 0.25f;
             cam.transform.SetPositionAndRotation(pos, Quaternion.Slerp(cam.transform.rotation, Quaternion.LookRotation(look), 1 - Mathf.Exp(-3f * Time.unscaledDeltaTime)));
         }
