@@ -16,6 +16,8 @@ namespace Sewer
         public bool Grounded = true, Sprinting;
         /// <summary>Climb progress 0..1 (-1 = not climbing), the ledge edge point and the wall normal.</summary>
         public float ClimbT = -1;
+        public float RollT = -1, FlipT = -1;   // dodge roll (forward somersault) / wall-jump backflip, 0..1
+        float tuck; Vector3 modelPos0; Quaternion modelRot0 = Quaternion.identity;
         public Vector3 ClimbEdge, ClimbNormal;
         Vector3 climbFootL, climbFootR;
         public Transform Bat;                  // bat holder, long axis = local +Y, grip at origin
@@ -108,6 +110,7 @@ namespace Sewer
                     if ((t.name == n || t.name.EndsWith(":" + n) || t.name.EndsWith("_" + n)) && !bones.ContainsKey(n))
                     { bones[n] = t; rest[t] = t.localRotation; }
             baseScale = transform.localScale;
+            modelPos0 = transform.localPosition; modelRot0 = transform.localRotation;
             if (Body)
                 foreach (var n in new[] { "UpperLeg_L", "LowerLeg_L", "Foot_L", "UpperLeg_R", "LowerLeg_R", "Foot_R" })
                     if (bones.TryGetValue(n, out var b)) { fwdLocal[b] = Quaternion.Inverse(b.rotation) * Body.forward; if (n.StartsWith("Foot")) footBind[b] = Quaternion.Inverse(Body.rotation) * b.rotation; }
@@ -176,6 +179,9 @@ namespace Sewer
         {
             if (bones.Count == 0 || Body == null) return;
             foreach (var kv in rest) kv.Key.localRotation = kv.Value;
+            transform.localPosition = modelPos0; transform.localRotation = modelRot0;
+            float flipK = RollT >= 0 ? RollT : FlipT >= 0 ? FlipT : -1;
+            tuck = flipK >= 0 ? Mathf.Sin(Mathf.PI * Mathf.Clamp01(flipK * 1.15f)) : 0;
             if (hips) hips.localPosition = hipsRestLocal;
             float now = Time.time, dt = Time.deltaTime;
             // measure the real ground speed from the body's motion (cc.velocity can read 0)
@@ -322,7 +328,9 @@ namespace Sewer
             {
                 hips.position += Body.up * ((bounce - pose.crouch) * k) + Body.right * (sway * k);
                 hips.rotation = Quaternion.AngleAxis(pose.hipsYaw, Body.up) * Quaternion.AngleAxis(pose.roll, Body.forward) * hips.rotation;
+                if (tuck > 0) hips.position -= Body.up * 0.3f * tuck * k * (RollT >= 0 ? 1 : 0.4f);
             }
+            if (tuck > 0) Rot("Spine", 35f * tuck, 0, 0);   // curl into a ball
             // torso & head (head stays steady-ish, looking ahead)
             Rot("Spine", pose.lean, pose.chestYaw, -pose.roll * 0.6f);
             Rot("Head", pose.headPitch, pose.headYaw - pose.chestYaw * 0.45f - pose.hipsYaw * 0.4f, 0);
@@ -364,6 +372,15 @@ namespace Sewer
                 if (lastSinR > 0.8f && tr < 0.2f) StepDust(false);
             }
             lastSinL = tl; lastSinR = tr;
+
+            // somersault: spin the whole rig (and the bat) around the curled-up hips
+            if (flipK >= 0 && hips)
+            {
+                float spin = (RollT >= 0 ? 360f : -360f) * Mathf.SmoothStep(0, 1, flipK);
+                Vector3 pivot = hips.position + Body.up * 0.08f * k;
+                transform.RotateAround(pivot, Body.right, spin);
+                if (Bat) Bat.RotateAround(pivot, Body.right, spin);
+            }
         }
 
         // ------------------------------------------------------------ helpers
@@ -419,6 +436,7 @@ namespace Sewer
                 p.z += (left ? 0.18f : -0.22f) * (rising + 0.4f * falling) * k;
             }
             if (dashK > 0) { p.z += (left ? 0.38f : -0.32f) * dashK * k; p.y += 0.12f * dashK * k; }
+            if (tuck > 0) { p.y += 0.55f * tuck * k; p.z += 0.15f * tuck * k; }   // knees to chest
             Vector3 target = Body.TransformPoint(p);
             Vector3 pole = (u.position + target) * 0.5f + Body.forward * 1.5f;   // knee bends straight forward, never outward
             TwoBone(u, l, f, target, pole, -Body.right);   // hinge = -right → knee always forward, even when the foot kicks up behind

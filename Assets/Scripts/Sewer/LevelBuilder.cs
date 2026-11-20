@@ -109,7 +109,7 @@ namespace Sewer
             foreach (float a in new[] { 45f, 135f, 225f, 315f })
                 Spawns.Add(Geo.Polar(a, Rings[0].R + WalkU, Rings[0].Y + 0.1f));
 
-            int[] counts = { 16, 11, 7 };
+            int[] counts = { 32, 24, 15 };
             for (int i = 0; i < Rings.Length; i++)
             {
                 int placed = 0, guard = 0;

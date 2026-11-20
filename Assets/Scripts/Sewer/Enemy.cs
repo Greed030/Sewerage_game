@@ -359,12 +359,27 @@ namespace Sewer
     /// <summary>Poison spore cloud: lingers a few seconds and hurts while you stand in it.</summary>
     public class SporeCloud : MonoBehaviour
     {
-        float radius, until, dps, nextPuff;
-        public static void Create(Vector3 pos, float radius, float life, float dps)
+        float radius, until, dps, nextPuff; bool slow; Color a = Mat.Hex("#B46BFF"), b = Mat.Hex("#C9F04A");
+        public static void Create(Vector3 pos, float radius, float life, float dps, Color? colA = null, Color? colB = null, bool slow = false)
         {
             var g = new GameObject("SporeCloud"); g.transform.position = pos;
-            var c = g.AddComponent<SporeCloud>(); c.radius = radius; c.until = Time.time + life; c.dps = dps;
-            Fx.Splat(pos, radius * 2.2f, "slime_b");
+            var c = g.AddComponent<SporeCloud>(); c.radius = radius; c.until = Time.time + life; c.dps = dps; c.slow = slow;
+            if (colA.HasValue) c.a = colA.Value;
+            if (colB.HasValue) c.b = colB.Value;
+            if (dps <= 0 && slow)   // web: sticky strands on the floor
+            {
+                var m = Mat.Get(Mat.Hex("#F4F4FA"), 0.7f, new Color(0.25f, 0.25f, 0.3f));
+                for (int k = 0; k < 8; k++)
+                    Geo.Prim(PrimitiveType.Cube, g.transform, "Strand", Vector3.up * 0.05f, new Vector3(0.05f, 0.03f, radius * 2f), m).transform.localRotation = Quaternion.Euler(0, k * 22.5f, 0);
+                for (int r = 1; r <= 3; r++)
+                    for (int k = 0; k < 16; k++)
+                    {
+                        float ang = (k + 0.5f) * 22.5f * Mathf.Deg2Rad, rr = radius * r / 3.3f;
+                        Geo.Prim(PrimitiveType.Cube, g.transform, "Ring", new Vector3(Mathf.Sin(ang) * rr, 0.06f, Mathf.Cos(ang) * rr), new Vector3(rr * 0.4f, 0.03f, 0.04f), m)
+                            .transform.localRotation = Quaternion.Euler(0, (k + 0.5f) * 22.5f + 90f, 0);
+                    }
+            }
+            else Fx.Splat(pos, radius * 2.2f, "slime_b");
         }
         void Update()
         {
@@ -372,13 +387,17 @@ namespace Sewer
             if (Time.time > nextPuff)
             {
                 nextPuff = Time.time + 0.2f;
-                Fx.Burst(transform.position + Random.insideUnitSphere * radius * 0.6f + Vector3.up * 0.6f, Mat.Hex("#B46BFF"), 4, 0.6f, 1.1f, 1.2f, -0.05f, "fx_soft", false, Mat.Hex("#C9F04A"), radius * 0.5f);
+                if (dps > 0) Fx.Burst(transform.position + Random.insideUnitSphere * radius * 0.6f + Vector3.up * 0.6f, a, 4, 0.6f, 1.1f, 1.2f, -0.05f, "fx_soft", false, b, radius * 0.5f);
             }
             var p = SewerGame.Instance ? SewerGame.Instance.Player : null;
             if (p && !p.Hp.Dead)
             {
                 Vector3 d = p.transform.position - transform.position;
-                if (Mathf.Abs(d.y) < 2f && new Vector3(d.x, 0, d.z).magnitude < radius) p.Hp.Drain(dps * Time.deltaTime);
+                if (Mathf.Abs(d.y) < 2f && new Vector3(d.x, 0, d.z).magnitude < radius)
+                {
+                    p.Hp.Drain(dps * Time.deltaTime);
+                    if (slow) p.SlowUntil = Time.time + 0.25f;
+                }
             }
         }
     }
@@ -476,18 +495,245 @@ namespace Sewer
         }
 
         /// <summary>Which body and which attack set this boss gets (by its name).</summary>
-        enum Kind { Slug, Rat, Worm, Mold, Crab, Troll, King }
+        enum Kind { Slug, Rat, Worm, Mold, Crab, Troll, King, Toad, Roach, Octo, Spider, Bat }
         Kind kind;
         Transform[] segments; Vector3[] segment0;
         static Kind KindOf(string title) =>
-            title.Contains("King") ? Kind.King : title.Contains("Slug") ? Kind.Slug : title.Contains("Rat") ? Kind.Rat :
+            title.Contains("King") ? Kind.King : title.Contains("Slug") ? Kind.Slug : title.Contains("Toad") ? Kind.Toad :
+            title.Contains("Roach") ? Kind.Roach : title.Contains("Octopus") ? Kind.Octo : title.Contains("Spider") ? Kind.Spider :
+            title.Contains("Bat") ? Kind.Bat : title.Contains("Rat") ? Kind.Rat :
             title.Contains("Worm") ? Kind.Worm : title.Contains("Mold") ? Kind.Mold : title.Contains("Crab") ? Kind.Crab : Kind.Troll;
+
+        // extra rig parts for the procedural bosses
+        Transform tongue, tongueMesh, tongueTip, wingL, wingR;
+        Quaternion wingL0, wingR0;
+        readonly List<(Transform t, Quaternion r0, float ph)> legs = new(), wiggles = new();
+        readonly List<(Transform t, Vector3 s0)> eyes = new();
+        Vector3 lastPos; float moveAmt, nextDrip;
+
+        Transform Pivot(Transform parent, string n, Vector3 pos, Vector3 euler = default)
+        {
+            var t = new GameObject(n).transform; t.SetParent(parent, false); t.localPosition = pos; t.localRotation = Quaternion.Euler(euler); return t;
+        }
+        static GameObject P(PrimitiveType pt, Transform parent, string n, Vector3 pos, Vector3 sc, Material m, Vector3 euler = default)
+        {
+            var g = Geo.Prim(pt, parent, n, pos, sc, m);
+            if (euler != default) g.transform.localRotation = Quaternion.Euler(euler);
+            return g;
+        }
+        /// <summary>A capsule stretched between two local points.</summary>
+        static GameObject Bone(Transform parent, string n, Vector3 a, Vector3 b, float thick, Material m)
+        {
+            var g = Geo.Prim(PrimitiveType.Capsule, parent, n, (a + b) * 0.5f, new Vector3(thick, (b - a).magnitude * 0.5f, thick), m);
+            g.transform.localRotation = Quaternion.FromToRotation(Vector3.up, (b - a).normalized);
+            return g;
+        }
+        void NewVisual(float s) { visual = new GameObject("Visual").transform; visual.SetParent(transform, false); visual.localScale = Vector3.one * s; }
+        void CollectEyes()
+        {
+            eyes.Clear();
+            foreach (var t in visual.GetComponentsInChildren<Transform>())
+                if (t.name.StartsWith("Eye") && !t.name.Contains("Pupil")) eyes.Add((t, t.localScale));
+        }
+
+        // ---------------------------------------------------------------- new boss bodies
+        void BuildToad(float s, Color color)
+        {
+            NewVisual(s * 0.95f);
+            var skin = Mat.Get(color, 0.55f); var light = Mat.Get(Color.Lerp(color, Mat.Hex("#FFF3B0"), 0.55f), 0.5f); var wart = Mat.Get(color * 0.6f, 0.4f);
+            var eyeM = Mat.Get(Mat.Hex("#FFD23A"), 0.7f, Mat.Hex("#FF9A00") * 0.6f); var black = Mat.Get(Mat.Hex("#140C10"), 0.3f);
+            var mouthM = Mat.Get(Mat.Hex("#5A1030"), 0.3f); var pink = Mat.Get(Mat.Hex("#FF5C93"), 0.6f, Mat.Hex("#FF5C93") * 0.15f);
+            body = Pivot(visual, "Body", new Vector3(0, 0.75f, 0));
+            P(PrimitiveType.Sphere, body, "Skin", Vector3.zero, new Vector3(1.9f, 1.2f, 1.7f), skin);
+            P(PrimitiveType.Sphere, body, "Belly", new Vector3(0, -0.2f, 0.35f), new Vector3(1.5f, 0.85f, 1.1f), light);
+            P(PrimitiveType.Sphere, body, "Throat", new Vector3(0, -0.32f, 0.62f), new Vector3(0.9f, 0.5f, 0.6f), light);
+            P(PrimitiveType.Sphere, body, "Mouth", new Vector3(0, -0.04f, 0.8f), new Vector3(1.3f, 0.07f, 0.25f), mouthM);
+            for (int sd = -1; sd <= 1; sd += 2)
+            {
+                P(PrimitiveType.Sphere, body, "Socket", new Vector3(0.45f * sd, 0.5f, 0.42f), Vector3.one * 0.6f, skin);
+                P(PrimitiveType.Sphere, body, "Eye", new Vector3(0.45f * sd, 0.6f, 0.58f), Vector3.one * 0.44f, eyeM);
+                P(PrimitiveType.Sphere, body, "Pupil", new Vector3(0.45f * sd, 0.62f, 0.79f), new Vector3(0.3f, 0.11f, 0.08f), black);
+                var arm = Pivot(visual, sd < 0 ? "ArmL" : "ArmR", new Vector3(0.65f * sd, 0.75f, 0.6f));
+                Bone(arm, "Forearm", Vector3.zero, new Vector3(0.1f * sd, -0.55f, 0.15f), 0.24f, skin);
+                P(PrimitiveType.Sphere, arm, "Hand", new Vector3(0.12f * sd, -0.65f, 0.28f), new Vector3(0.42f, 0.1f, 0.42f), skin);
+                if (sd < 0) { armL = arm; armL0 = arm.localRotation; } else { armR = arm; armR0 = arm.localRotation; }
+                P(PrimitiveType.Sphere, visual, "Thigh", new Vector3(0.85f * sd, 0.4f, -0.35f), new Vector3(0.75f, 0.65f, 0.95f), skin);
+                P(PrimitiveType.Sphere, visual, "Foot", new Vector3(1.0f * sd, 0.06f, 0.05f), new Vector3(0.5f, 0.1f, 0.85f), skin);
+            }
+            for (int k = 0; k < 14; k++)   // warts on its back
+            {
+                var d = Random.onUnitSphere; d.y = Mathf.Abs(d.y) + 0.2f; d.z = -Mathf.Abs(d.z); d.Normalize();
+                P(PrimitiveType.Sphere, body, "Wart", Vector3.Scale(d, new Vector3(0.92f, 0.58f, 0.82f)), Vector3.one * Random.Range(0.12f, 0.24f), wart);
+            }
+            tongue = Pivot(body, "Tongue", new Vector3(0, -0.06f, 0.82f));
+            tongueMesh = P(PrimitiveType.Cube, tongue, "TongueMesh", Vector3.zero, new Vector3(0.24f, 0.08f, 0.01f), pink).transform;
+            tongueTip = P(PrimitiveType.Sphere, tongue, "Tip", Vector3.zero, new Vector3(0.42f, 0.22f, 0.42f), pink).transform;
+            tongue.gameObject.SetActive(false);
+            bodyScale0 = body.localScale;
+        }
+
+        void BuildRoach(float s, Color color)
+        {
+            NewVisual(s * 0.9f);
+            var shell = Mat.Get(color, 0.9f); var dark = Mat.Get(color * 0.45f, 0.6f); var legM = Mat.Get(Mat.Hex("#2A1810"), 0.4f);
+            var eyeM = Mat.Get(Mat.Hex("#1A0A0A"), 0.95f, new Color(0.8f, 0.1f, 0.05f) * 0.6f);
+            var wingM = Mat.Get(Color.Lerp(color, Mat.Hex("#FFD9A0"), 0.35f), 0.95f);
+            body = Pivot(visual, "Body", new Vector3(0, 0.6f, 0));
+            P(PrimitiveType.Sphere, body, "Shell", new Vector3(0, 0.02f, -0.25f), new Vector3(1.3f, 0.6f, 2.2f), shell);
+            P(PrimitiveType.Sphere, body, "Underside", new Vector3(0, -0.15f, -0.2f), new Vector3(1.1f, 0.4f, 1.9f), dark);
+            for (int k = 0; k < 5; k++) P(PrimitiveType.Cube, body, "Segment", new Vector3(0, 0.05f, -0.75f - k * 0.2f), new Vector3(1.05f - k * 0.12f, 0.5f - k * 0.05f, 0.04f), dark);
+            P(PrimitiveType.Sphere, body, "Shield", new Vector3(0, 0.12f, 0.72f), new Vector3(1.05f, 0.38f, 0.65f), shell);
+            P(PrimitiveType.Sphere, body, "Head", new Vector3(0, -0.05f, 1.0f), new Vector3(0.7f, 0.48f, 0.55f), dark);
+            for (int sd = -1; sd <= 1; sd += 2)
+            {
+                P(PrimitiveType.Sphere, body, "Eye", new Vector3(0.26f * sd, 0.05f, 1.12f), new Vector3(0.22f, 0.26f, 0.2f), eyeM);
+                var mand = Pivot(body, sd < 0 ? "ArmL" : "ArmR", new Vector3(0.15f * sd, -0.18f, 1.2f));
+                Bone(mand, "Mandible", Vector3.zero, new Vector3(-0.12f * sd, -0.04f, 0.3f), 0.09f, legM);
+                if (sd < 0) { armL = mand; armL0 = mand.localRotation; } else { armR = mand; armR0 = mand.localRotation; }
+                var ant = Pivot(body, "Antenna", new Vector3(0.15f * sd, 0.12f, 1.18f), new Vector3(-30f, 25f * sd, 0));
+                Bone(ant, "AntSeg", Vector3.zero, new Vector3(0, 0.1f, 0.8f), 0.04f, legM);
+                Bone(ant, "AntSeg", new Vector3(0, 0.1f, 0.8f), new Vector3(0.15f * sd, -0.1f, 1.6f), 0.035f, legM);
+                wiggles.Add((ant, ant.localRotation, sd));
+                var w = Pivot(body, sd < 0 ? "WingL" : "WingR", new Vector3(0.18f * sd, 0.3f, 0.45f));
+                P(PrimitiveType.Sphere, w, "Wing", new Vector3(0.3f * sd, 0, -0.85f), new Vector3(0.75f, 0.05f, 1.7f), wingM, new Vector3(0, -8f * sd, 0));
+                if (sd < 0) { wingL = w; wingL0 = w.localRotation; } else { wingR = w; wingR0 = w.localRotation; }
+                for (int l = 0; l < 3; l++)
+                {
+                    var leg = Pivot(body, "Leg", new Vector3(0.45f * sd, -0.12f, 0.45f - l * 0.55f), new Vector3(0, sd * (60f + l * 30f), 0));
+                    Bone(leg, "Femur", Vector3.zero, new Vector3(0, 0.3f, 0.55f), 0.09f, legM);
+                    Bone(leg, "Tibia", new Vector3(0, 0.3f, 0.55f), new Vector3(0, -0.5f, 1.0f), 0.07f, legM);
+                    for (int sp = 0; sp < 2; sp++) Bone(leg, "Spine", new Vector3(0, 0.1f - sp * 0.3f, 0.7f + sp * 0.15f), new Vector3(0, 0.15f - sp * 0.3f, 0.95f + sp * 0.15f), 0.025f, legM);
+                    legs.Add((leg, leg.localRotation, l * 2.1f + (sd > 0 ? Mathf.PI : 0)));
+                }
+            }
+            bodyScale0 = body.localScale;
+        }
+
+        void BuildOcto(float s, Color color)
+        {
+            NewVisual(s * 0.9f);
+            var skin = Mat.Get(color, 0.65f); var light = Mat.Get(Color.Lerp(color, Color.white, 0.5f), 0.55f); var spot = Mat.Get(color * 0.6f, 0.5f);
+            var eyeM = Mat.Get(Mat.Hex("#FFF4C2"), 0.8f, Mat.Hex("#FFD23A") * 0.5f); var black = Mat.Get(Mat.Hex("#140C10"), 0.3f);
+            body = Pivot(visual, "Body", new Vector3(0, 1.25f, 0));
+            P(PrimitiveType.Sphere, body, "Mantle", new Vector3(0, 0.45f, -0.3f), new Vector3(1.6f, 1.9f, 1.6f), skin, new Vector3(-18f, 0, 0));
+            for (int k = 0; k < 12; k++)
+            {
+                var d = Random.onUnitSphere; d.y = Mathf.Abs(d.y); d.z = -Mathf.Abs(d.z) * 0.8f; d.Normalize();
+                P(PrimitiveType.Sphere, body, "Spot", new Vector3(0, 0.45f, -0.3f) + Vector3.Scale(d, new Vector3(0.78f, 0.93f, 0.78f)), new Vector3(0.24f, 0.24f, 0.24f) * Random.Range(0.6f, 1.2f), spot);
+            }
+            P(PrimitiveType.Sphere, body, "Face", new Vector3(0, -0.3f, 0.25f), new Vector3(1.35f, 0.95f, 1.05f), skin);
+            for (int sd = -1; sd <= 1; sd += 2)
+            {
+                P(PrimitiveType.Sphere, body, "Eye", new Vector3(0.4f * sd, -0.1f, 0.66f), Vector3.one * 0.44f, eyeM);
+                P(PrimitiveType.Sphere, body, "Pupil", new Vector3(0.4f * sd, -0.1f, 0.87f), new Vector3(0.3f, 0.09f, 0.06f), black);
+                P(PrimitiveType.Capsule, body, "Brow", new Vector3(0.4f * sd, 0.17f, 0.72f), new Vector3(0.1f, 0.26f, 0.1f), skin, new Vector3(0, 0, 90f - 18f * sd));
+            }
+            P(PrimitiveType.Capsule, body, "Siphon", new Vector3(0.62f, -0.45f, 0.4f), new Vector3(0.2f, 0.25f, 0.2f), light, new Vector3(0, 0, -60f));
+            for (int k = 0; k < 8; k++)
+            {
+                float a = k * 45f + 22.5f;
+                var root = Pivot(visual, "Tentacle", Quaternion.Euler(0, a, 0) * new Vector3(0, 0.6f, 0.5f), new Vector3(20f, a, 0));
+                Transform prev = root;
+                for (int j = 0; j < 4; j++)
+                {
+                    var seg = Pivot(prev, "Seg", j == 0 ? Vector3.zero : new Vector3(0, -0.05f, 0.42f), new Vector3(12f, 0, 0));
+                    float sz = 0.48f - j * 0.08f;
+                    P(PrimitiveType.Sphere, seg, "Flesh", new Vector3(0, 0, 0.2f), new Vector3(sz, sz * 0.85f, 0.55f), skin);
+                    P(PrimitiveType.Sphere, seg, "Sucker", new Vector3(0, -sz * 0.38f, 0.2f), new Vector3(sz * 0.45f, 0.06f, sz * 0.45f), light);
+                    wiggles.Add((seg, seg.localRotation, k * 0.8f + j * 0.7f));
+                    prev = seg;
+                }
+                if (k == 0) { armR = root; armR0 = root.localRotation; }
+                else if (k == 7) { armL = root; armL0 = root.localRotation; }
+            }
+            bodyScale0 = body.localScale;
+        }
+
+        void BuildSpider(float s, Color color)
+        {
+            NewVisual(s * 0.85f);
+            var skin = Mat.Get(color, 0.5f); var dark = Mat.Get(color * 0.35f, 0.45f);
+            var mark = Mat.Get(Mat.Hex("#FF2E4D"), 0.5f, Mat.Hex("#FF2E4D") * 0.4f);
+            var eyeM = Mat.Get(Mat.Hex("#FF1A1A"), 0.9f, new Color(1f, 0.1f, 0.1f) * 1.2f); var fang = Mat.Get(Mat.Hex("#E8E0D0"), 0.6f);
+            body = Pivot(visual, "Body", new Vector3(0, 1.0f, 0));
+            P(PrimitiveType.Sphere, body, "Abdomen", new Vector3(0, 0.3f, -0.95f), new Vector3(1.55f, 1.35f, 1.85f), skin);
+            P(PrimitiveType.Sphere, body, "Mark", new Vector3(0, 0.95f, -0.78f), new Vector3(0.38f, 0.1f, 0.38f), mark);
+            P(PrimitiveType.Sphere, body, "Mark", new Vector3(0, 0.93f, -1.18f), new Vector3(0.38f, 0.1f, 0.38f), mark);
+            for (int k = 0; k < 16; k++)
+            {
+                var d = Random.onUnitSphere; d.z = -Mathf.Abs(d.z); d.y = Mathf.Abs(d.y) * 0.8f; d.Normalize();
+                Vector3 at = new Vector3(0, 0.3f, -0.95f) + Vector3.Scale(d, new Vector3(0.76f, 0.66f, 0.9f));
+                Bone(body, "Hair", at, at + d * 0.2f, 0.03f, dark);
+            }
+            P(PrimitiveType.Sphere, body, "Thorax", new Vector3(0, 0, 0.25f), new Vector3(1.05f, 0.75f, 1.05f), dark);
+            P(PrimitiveType.Sphere, body, "Head", new Vector3(0, 0.05f, 0.78f), new Vector3(0.72f, 0.6f, 0.55f), dark);
+            foreach (var (x, y, z, r) in new[] { (0.13f, 0.14f, 1.03f, 0.17f), (0.3f, 0.2f, 0.96f, 0.11f), (0.08f, 0.32f, 0.97f, 0.08f), (0.23f, 0.33f, 0.92f, 0.08f) })
+                for (int sd = -1; sd <= 1; sd += 2) P(PrimitiveType.Sphere, body, "Eye", new Vector3(x * sd, y, z), Vector3.one * r, eyeM);
+            for (int sd = -1; sd <= 1; sd += 2)
+            {
+                var ch = Pivot(body, sd < 0 ? "ArmL" : "ArmR", new Vector3(0.15f * sd, -0.12f, 0.98f));
+                P(PrimitiveType.Capsule, ch, "Chelicera", new Vector3(0, -0.1f, 0.05f), new Vector3(0.15f, 0.18f, 0.15f), dark);
+                P(PrimitiveType.Capsule, ch, "Fang", new Vector3(-0.03f * sd, -0.32f, 0.12f), new Vector3(0.06f, 0.12f, 0.06f), fang, new Vector3(-25f, 0, 0));
+                if (sd < 0) { armL = ch; armL0 = ch.localRotation; } else { armR = ch; armR0 = ch.localRotation; }
+                for (int l = 0; l < 4; l++)
+                {
+                    var leg = Pivot(body, "Leg", new Vector3(0.38f * sd, 0, 0.5f - l * 0.22f), new Vector3(0, sd * (35f + l * 35f), 0));
+                    Vector3 knee = new Vector3(0, 0.6f, 0.7f), foot = new Vector3(0, -0.98f, 1.35f);
+                    Bone(leg, "Femur", Vector3.zero, knee, 0.12f, skin);
+                    P(PrimitiveType.Sphere, leg, "Knee", knee, Vector3.one * 0.16f, dark);
+                    Bone(leg, "Tibia", knee, foot, 0.09f, dark);
+                    for (int b = 1; b < 4; b++) P(PrimitiveType.Sphere, leg, "Band", Vector3.Lerp(knee, foot, b * 0.25f), Vector3.one * 0.11f, skin);
+                    legs.Add((leg, leg.localRotation, l * 1.6f + (sd > 0 ? Mathf.PI : 0)));
+                }
+            }
+            bodyScale0 = body.localScale;
+        }
+
+        void BuildBat(float s, Color color)
+        {
+            NewVisual(s * 0.85f);
+            var fur = Mat.Get(color, 0.3f); var light = Mat.Get(Color.Lerp(color, Color.white, 0.35f), 0.3f); var dark = Mat.Get(color * 0.4f, 0.3f);
+            var membrane = Mat.Get(Color.Lerp(color, Mat.Hex("#3A1030"), 0.55f), 0.55f); var pink = Mat.Get(Mat.Hex("#FF8FB8"), 0.5f);
+            var eyeM = Mat.Get(Mat.Hex("#FFE14A"), 0.9f, Mat.Hex("#FFB800") * 0.9f); var fang = Mat.Get(Mat.Hex("#F4EED8"), 0.6f);
+            body = Pivot(visual, "Body", new Vector3(0, 1.3f, 0));
+            P(PrimitiveType.Sphere, body, "Fur", Vector3.zero, new Vector3(1.2f, 1.45f, 1.05f), fur);
+            P(PrimitiveType.Sphere, body, "Chest", new Vector3(0, -0.1f, 0.33f), new Vector3(0.8f, 0.95f, 0.5f), light);
+            P(PrimitiveType.Sphere, body, "Head", new Vector3(0, 0.85f, 0.15f), new Vector3(0.95f, 0.8f, 0.85f), fur);
+            P(PrimitiveType.Sphere, body, "Snout", new Vector3(0, 0.74f, 0.55f), new Vector3(0.48f, 0.32f, 0.32f), dark);
+            P(PrimitiveType.Sphere, body, "Nose", new Vector3(0, 0.86f, 0.7f), new Vector3(0.18f, 0.24f, 0.08f), pink);
+            for (int sd = -1; sd <= 1; sd += 2)
+            {
+                P(PrimitiveType.Sphere, body, "Ear", new Vector3(0.33f * sd, 1.4f, 0.08f), new Vector3(0.34f, 0.8f, 0.15f), fur, new Vector3(0, 0, -20f * sd));
+                P(PrimitiveType.Sphere, body, "EarIn", new Vector3(0.33f * sd, 1.38f, 0.15f), new Vector3(0.2f, 0.55f, 0.06f), pink, new Vector3(0, 0, -20f * sd));
+                P(PrimitiveType.Sphere, body, "Eye", new Vector3(0.23f * sd, 0.98f, 0.5f), Vector3.one * 0.2f, eyeM);
+                P(PrimitiveType.Cube, body, "Fang", new Vector3(0.1f * sd, 0.58f, 0.64f), new Vector3(0.05f, 0.15f, 0.05f), fang);
+                P(PrimitiveType.Sphere, body, "Foot", new Vector3(0.25f * sd, -0.78f, 0.05f), new Vector3(0.25f, 0.15f, 0.32f), dark);
+                var w = Pivot(body, sd < 0 ? "ArmL" : "ArmR", new Vector3(0.5f * sd, 0.35f, 0));
+                Vector3 elbow = new Vector3(1.1f * sd, 0.55f, -0.05f);
+                Bone(w, "Arm", Vector3.zero, elbow, 0.09f, dark);
+                for (int fi = 0; fi < 3; fi++)
+                    Bone(w, "Finger", elbow, new Vector3((1.95f + fi * 0.15f) * sd, 0.45f - fi * 0.6f, -0.1f), 0.06f, dark);
+                P(PrimitiveType.Sphere, w, "Membrane", new Vector3(1.2f * sd, 0.05f, -0.08f), new Vector3(2.0f, 1.15f, 0.05f), membrane);
+                P(PrimitiveType.Sphere, w, "Membrane", new Vector3(1.85f * sd, -0.25f, -0.1f), new Vector3(0.9f, 1.0f, 0.05f), membrane);
+                P(PrimitiveType.Capsule, w, "Claw", elbow + Vector3.up * 0.12f, new Vector3(0.05f, 0.1f, 0.05f), fang);
+                if (sd < 0) { armL = wingL = w; armL0 = wingL0 = w.localRotation; } else { armR = wingR = w; armR0 = wingR0 = w.localRotation; }
+            }
+            bodyScale0 = body.localScale;
+        }
 
         bool BuildModel(float s, Color color)
         {
             kind = KindOf(Title);
-            if (kind == Kind.Crab) { BuildCrab(s, color); return true; }
-            if (kind == Kind.Worm) { BuildWorm(s, color); return true; }
+            switch (kind)
+            {
+                case Kind.Crab: BuildCrab(s, color); CollectEyes(); return true;
+                case Kind.Worm: BuildWorm(s, color); CollectEyes(); return true;
+                case Kind.Toad: BuildToad(s, color); CollectEyes(); return true;
+                case Kind.Roach: BuildRoach(s, color); CollectEyes(); return true;
+                case Kind.Octo: BuildOcto(s, color); CollectEyes(); return true;
+                case Kind.Spider: BuildSpider(s, color); CollectEyes(); return true;
+                case Kind.Bat: BuildBat(s, color); CollectEyes(); return true;
+            }
             bool rat = kind == Kind.King || kind == Kind.Rat;
             string name = rat ? "Boss_RatKing" : kind == Kind.Troll ? "Boss_Gator" : "Boss_Blob";
             visual = new GameObject("Visual").transform;
@@ -511,14 +757,38 @@ namespace Sewer
             if (body) bodyScale0 = body.localScale;
             if (armL) armL0 = armL.localRotation;
             if (armR) armR0 = armR.localRotation;
+            if (kind == Kind.Rat)   // the baron: top hat and monocle
+            {
+                var head = FindDeep(model.transform, "Head"); if (!head) head = body;
+                if (head)
+                {
+                    var hatM = Mat.Get(Mat.Hex("#1A1420"), 0.5f); var band = Mat.Get(Mat.Hex("#C8102E"), 0.5f);
+                    var hat = Pivot(visual, "Hat", visual.InverseTransformPoint(head.position) + new Vector3(0, 0.55f, 0), new Vector3(-8f, 0, 10f));
+                    P(PrimitiveType.Cylinder, hat, "Brim", Vector3.zero, new Vector3(0.9f, 0.03f, 0.9f), hatM);
+                    P(PrimitiveType.Cylinder, hat, "Top", new Vector3(0, 0.35f, 0), new Vector3(0.58f, 0.35f, 0.58f), hatM);
+                    P(PrimitiveType.Cylinder, hat, "Band", new Vector3(0, 0.08f, 0), new Vector3(0.6f, 0.06f, 0.6f), band);
+                    hat.SetParent(head, true);
+                }
+            }
+            if (kind == Kind.Troll && body)   // moss and barnacles on its back
+            {
+                var moss = Mat.Get(Mat.Hex("#4E7A2A"), 0.2f); var shellM = Mat.Get(Mat.Hex("#D8D0B8"), 0.4f);
+                for (int k = 0; k < 10; k++)
+                {
+                    var d = Random.onUnitSphere; d.y = Mathf.Abs(d.y) + 0.3f; d.z = -Mathf.Abs(d.z); d.Normalize();
+                    P(PrimitiveType.Sphere, visual, k % 3 == 0 ? "Barnacle" : "Moss", Vector3.Scale(d, new Vector3(0.8f, 0.7f, 0.8f)) + Vector3.up * 0.7f, k % 3 == 0 ? Vector3.one * 0.2f : new Vector3(0.45f, 0.12f, 0.45f), k % 3 == 0 ? shellM : moss);
+                }
+            }
             if (kind == Kind.Mold && body)   // mould caps all over its back
             {
                 var cap = Mat.Get(Mat.Hex("#C9F04A"), 0.4f, Mat.Hex("#3A5A00"));
                 for (int k = 0; k < 9; k++)
                 {
                     var m = Geo.Prim(PrimitiveType.Sphere, visual, "Mould", Quaternion.Euler(-20f - Random.Range(0, 60f), Random.Range(110f, 250f), 0) * new Vector3(0, 0.9f, 0.75f) + Vector3.up * 0.4f, new Vector3(0.35f, 0.15f, 0.35f) * Random.Range(0.6f, 1.2f), cap);
+                    wiggles.Add((m.transform, m.transform.localRotation, k));
                 }
             }
+            CollectEyes();
             return true;
         }
 
@@ -544,8 +814,10 @@ namespace Sewer
                 Geo.Prim(PrimitiveType.Sphere, body, "Pupil", new Vector3(0.22f * sd, 0.7f, 0.56f), Vector3.one * 0.08f, black);
                 for (int l = 0; l < 3; l++)
                 {
-                    var leg = Geo.Prim(PrimitiveType.Capsule, visual, "Leg", new Vector3(0.95f * sd, 0.35f, -0.35f + l * 0.35f), new Vector3(0.12f, 0.4f, 0.12f), dark);
-                    leg.transform.localRotation = Quaternion.Euler(0, 0, -50f * sd);
+                    var leg = Pivot(visual, "Leg", new Vector3(0.6f * sd, 0.55f, -0.35f + l * 0.35f), new Vector3(0, sd * 90f, 0));
+                    Bone(leg, "Upper", Vector3.zero, new Vector3(0, 0.25f, 0.5f), 0.13f, dark);
+                    Bone(leg, "Lower", new Vector3(0, 0.25f, 0.5f), new Vector3(0, -0.55f, 0.85f), 0.1f, shell);
+                    legs.Add((leg, leg.localRotation, l * 2f + (sd > 0 ? Mathf.PI : 0)));
                 }
                 var arm = new GameObject(sd < 0 ? "ArmL" : "ArmR").transform; arm.SetParent(visual, false); arm.localPosition = new Vector3(0.7f * sd, 0.75f, 0.55f);
                 Geo.Prim(PrimitiveType.Capsule, arm, "Upper", new Vector3(0.15f * sd, 0, 0.3f), new Vector3(0.22f, 0.32f, 0.22f), shell).transform.localRotation = Quaternion.Euler(80, 0, 0);
@@ -637,6 +909,7 @@ namespace Sewer
                 Awake_ = true;
                 Hud.Message($"{Title} woke up!");
                 SewerGame.Instance.ActiveBoss = this;
+                StartCoroutine(Roar(t));
             }
             Vector3 horiz = Vector3.zero;
             if (Awake_ && !Stunned && !attacking && t && inRoom)
@@ -650,9 +923,91 @@ namespace Sewer
             if (segments != null && !attacking)
                 for (int k = 1; k < segments.Length; k++)
                     if (segments[k]) segments[k].localPosition = segment0[k] + Vector3.right * Mathf.Sin(Time.time * 5f - k * 0.8f) * 0.18f * k * 0.4f;
+            AnimateRig();
             // idle breathing
             if (body && !attacking) body.localScale = Vector3.Scale(bodyScale0, new Vector3(1f + Mathf.Sin(Time.time * 3f + 1f) * 0.015f, 1f + Mathf.Sin(Time.time * 3f) * 0.03f, 1f + Mathf.Sin(Time.time * 3f + 1f) * 0.015f));
-            if (!attacking) Arms(Mathf.Sin(Time.time * (horiz.sqrMagnitude > 0.1f ? 7f : 2f)) * (horiz.sqrMagnitude > 0.1f ? 25f : 8f));
+            if (!attacking && kind != Kind.Bat) Arms(Mathf.Sin(Time.time * (horiz.sqrMagnitude > 0.1f ? 7f : 2f)) * (horiz.sqrMagnitude > 0.1f ? 25f : 8f));
+        }
+
+        /// <summary>Per-frame life: walking legs, swaying tentacles/antennae, flapping wings, hover, slime drips.</summary>
+        void AnimateRig()
+        {
+            float dt = Mathf.Max(Time.deltaTime, 1e-4f);
+            Vector3 mv = transform.position - lastPos; mv.y = 0; lastPos = transform.position;
+            moveAmt = Mathf.Lerp(moveAmt, Mathf.Clamp01(mv.magnitude / dt / 5f), 1 - Mathf.Exp(-10f * dt));
+            float tm = Time.time * (8f + moveAmt * 10f);
+            foreach (var (t, r0, ph) in legs)
+                if (t) t.localRotation = r0 * Quaternion.AngleAxis(Mathf.Sin(tm + ph) * (4f + 22f * moveAmt), Vector3.up) * Quaternion.AngleAxis(-Mathf.Max(0, Mathf.Cos(tm + ph)) * 18f * moveAmt, Vector3.right);
+            foreach (var (t, r0, ph) in wiggles)
+                if (t) t.localRotation = r0 * Quaternion.Euler(Mathf.Sin(Time.time * 3f + ph) * 10f, Mathf.Sin(Time.time * 2.3f + ph * 1.3f) * 9f, 0);
+            if (kind == Kind.Roach && wingL && !attacking)
+            {
+                float f = moveAmt > 0.3f ? Mathf.Sin(Time.time * 40f) * 6f : 0;
+                wingL.localRotation = wingL0 * Quaternion.Euler(0, 0, f); wingR.localRotation = wingR0 * Quaternion.Euler(0, 0, -f);
+            }
+            if (kind == Kind.Bat && !attacking)
+            {
+                float flap = Mathf.Sin(Time.time * 7f) * 38f;
+                if (wingL) wingL.localRotation = wingL0 * Quaternion.Euler(0, 0, flap);
+                if (wingR) wingR.localRotation = wingR0 * Quaternion.Euler(0, 0, -flap);
+                visual.localPosition = Vector3.up * (0.55f + Mathf.Sin(Time.time * 7f - 1f) * 0.18f);
+            }
+            if (kind == Kind.Toad && body && !attacking)
+            {
+                var th = body.Find("Throat");
+                if (th) th.localScale = new Vector3(0.9f, 0.5f, 0.6f) * (1f + Mathf.Max(0, Mathf.Sin(Time.time * 2.2f)) * 0.35f);
+            }
+            if ((kind == Kind.Slug || kind == Kind.Mold) && moveAmt > 0.2f && Time.time > nextDrip)
+            {
+                nextDrip = Time.time + 0.35f;
+                Fx.Splat(transform.position - transform.forward * cc.radius * 0.8f, 0.9f * scale, "slime_b");
+            }
+        }
+
+        /// <summary>Eyes swell and glow right before an attack — the tell.</summary>
+        IEnumerator EyeTell()
+        {
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.35f)
+            {
+                float m = 1 + 0.6f * Mathf.Sin(k * Mathf.PI);
+                foreach (var (t, s0) in eyes) if (t) t.localScale = s0 * m;
+                yield return null;
+            }
+            foreach (var (t, s0) in eyes) if (t) t.localScale = s0;
+        }
+
+        /// <summary>Intro: rears up and roars when you walk in.</summary>
+        IEnumerator Roar(Player t)
+        {
+            attacking = true;
+            nextAttack = Time.time + 2f;
+            if (t) Face(t.transform.position - transform.position);
+            StartCoroutine(EyeTell());
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.4f)
+            {
+                visual.localRotation = Quaternion.Euler(-22f * k, 0, 0);
+                Arms(-120f * k);
+                if (body) body.localScale = bodyScale0 * (1 + 0.15f * k);
+                yield return null;
+            }
+            SewerGame.Instance.Shake(0.45f);
+            Fx.Pop(transform.position + Vector3.up * (cc.height + 1f), "hit_wham", 1.8f + scale * 0.3f);
+            Vector3 mouth = transform.position + Vector3.up * cc.height * 0.75f + transform.forward * cc.radius;
+            for (float tm = 0; tm < 0.9f; tm += Time.deltaTime)
+            {
+                visual.localRotation = Quaternion.Euler(-22f, Mathf.Sin(tm * 45f) * 5f, 0);
+                if (Time.frameCount % 3 == 0) Fx.Burst(mouth, new Color(1f, 1f, 1f, 0.6f), 3, 7f, 0.5f, 0.4f, 0f, "fx_soft", false, null, 0.3f);
+                if (kind == Kind.Bat) { if (wingL) wingL.localRotation = wingL0 * Quaternion.Euler(0, 0, 50f); if (wingR) wingR.localRotation = wingR0 * Quaternion.Euler(0, 0, -50f); }
+                yield return null;
+            }
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.3f)
+            {
+                visual.localRotation = Quaternion.Slerp(Quaternion.Euler(-22f, 0, 0), Quaternion.identity, k);
+                Arms(Mathf.Lerp(-120f, 0, k));
+                yield return null;
+            }
+            if (body) body.localScale = bodyScale0;
+            attacking = false;
         }
 
         // ================================================================ boss attacks (each has its own readable wind-up, no red circles)
@@ -665,7 +1020,12 @@ namespace Sewer
             { Kind.Mold,  new[] { 7, 3, 2 } },
             { Kind.Crab,  new[] { 1, 8, 0 } },
             { Kind.Troll, new[] { 9, 0, 1 } },
-            { Kind.King,  new[] { 0, 1, 2, 3, 4, 5 } },
+            { Kind.King,  new[] { 0, 1, 2, 3, 4, 5, 9, 12 } },
+            { Kind.Toad,  new[] { 10, 2, 3 } },
+            { Kind.Roach, new[] { 11, 5, 1 } },
+            { Kind.Octo,  new[] { 12, 13, 0 } },
+            { Kind.Spider,new[] { 14, 2, 1 } },
+            { Kind.Bat,   new[] { 16, 15, 3 } },
         };
         float nextSummon;
         readonly System.Collections.Generic.List<Enemy> minions = new();
@@ -682,6 +1042,12 @@ namespace Sewer
                 case 5: minions.RemoveAll(m => m == null || m.Hp.Dead); return Time.time > nextSummon && minions.Count < 3;
                 case 6: return dist > 4f && dist < 18f;
                 case 8: return dist < 9f;
+                case 10: return dist > 3f && dist < 11f;
+                case 11: return dist > 3f && dist < 14f;
+                case 12: return dist < 16f;
+                case 13: case 14: return dist > 4f && dist < 17f;
+                case 15: return dist < 10f;
+                case 16: return dist > 3f && dist < 18f;
             }
             return false;
         }
@@ -695,6 +1061,7 @@ namespace Sewer
             int pick = ok[Random.Range(0, ok.Count)];
             if (pick == lastAttack && ok.Count > 1 && Random.value < 0.7f) pick = ok[(ok.IndexOf(pick) + 1) % ok.Count];
             lastAttack = pick;
+            StartCoroutine(EyeTell());
             switch (pick)
             {
                 case 0: StartCoroutine(SlamAttack()); break;
@@ -706,7 +1073,14 @@ namespace Sewer
                 case 6: StartCoroutine(Burrow(t)); break;
                 case 7: StartCoroutine(Spores(t)); break;
                 case 8: StartCoroutine(ClawSpin(t)); break;
-                default: StartCoroutine(RockThrow(t)); break;
+                case 9: StartCoroutine(RockThrow(t)); break;
+                case 10: StartCoroutine(TongueLash(t)); break;
+                case 11: StartCoroutine(Skitter(t)); break;
+                case 12: StartCoroutine(Tentacles(t)); break;
+                case 13: StartCoroutine(InkSquirt(t)); break;
+                case 14: StartCoroutine(WebShot(t)); break;
+                case 15: StartCoroutine(Screech(t)); break;
+                default: StartCoroutine(Swoop(t)); break;
             }
         }
 
@@ -945,6 +1319,367 @@ namespace Sewer
             }
             yield return new WaitForSeconds(0.3f);
             visual.localRotation = Quaternion.identity;
+            attacking = false;
+        }
+
+        IEnumerator After(float d, System.Action a) { yield return new WaitForSeconds(d); a(); }
+        Vector3 InRoom(Vector3 p, float frac = 0.42f)
+        {
+            if (Room == null) return p;
+            Vector3 off = p - Room.Center; off.y = 0;
+            if (off.magnitude > Room.Size * frac) p = Room.Center + off.normalized * Room.Size * frac + Vector3.up * (p.y - Room.Center.y);
+            return p;
+        }
+        void KeepInRoom()
+        {
+            if (Room == null || !cc.enabled) return;
+            Vector3 off = transform.position - Room.Center; off.y = 0;
+            float lim = Room.Size * 0.45f;
+            if (off.magnitude > lim) cc.Move(-off.normalized * (off.magnitude - lim));
+        }
+        void SetTongue(float len)
+        {
+            tongueMesh.localPosition = new Vector3(0, 0, len * 0.5f);
+            tongueMesh.localScale = new Vector3(0.24f, 0.08f, Mathf.Max(0.01f, len));
+            tongueTip.localPosition = new Vector3(0, 0, len);
+        }
+
+        /// <summary>Toad: throat puffs, the sticky tongue shoots out, grabs you and yanks you in for a chomp.</summary>
+        IEnumerator TongueLash(Player t)
+        {
+            attacking = true;
+            nextAttack = Time.time + 2.4f;
+            var throat = body ? body.Find("Throat") : null;
+            Vector3 th0 = throat ? throat.localScale : Vector3.one;
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.6f)
+            {
+                if (Stunned) { if (throat) throat.localScale = th0; attacking = false; yield break; }
+                if (t) Face(t.transform.position - transform.position);
+                if (throat) throat.localScale = th0 * (1 + 0.7f * Mathf.Abs(Mathf.Sin(k * Mathf.PI * 3)));
+                if (body) body.localScale = Vector3.Scale(bodyScale0, new Vector3(1 + 0.08f * k, 1 - 0.12f * k, 1 + 0.08f * k));
+                yield return null;
+            }
+            if (throat) throat.localScale = th0;
+            if (!tongue) { attacking = false; yield break; }
+            tongue.gameObject.SetActive(true);
+            Vector3 aim = t ? t.transform.position + Vector3.up * 0.9f : tongue.position + transform.forward * 8f;
+            Vector3 dir = aim - tongue.position;
+            float L = Mathf.Min(dir.magnitude + 0.8f, 11f); dir.Normalize();
+            tongue.rotation = Quaternion.LookRotation(dir);
+            float unit = Mathf.Max(0.01f, tongue.lossyScale.z);
+            bool caught = false;
+            var p = SewerGame.Instance.Player;
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.13f)
+            {
+                float len = L * k; SetTongue(len / unit);
+                Vector3 tip = tongue.position + dir * len;
+                if (!caught && p && !p.Hp.Dead && (p.transform.position + Vector3.up * 0.9f - tip).magnitude < 1.1f)
+                {
+                    caught = true; p.Hp.Hit(slamDmg * 0.5f); Fx.Pop(tip, "hit_pow", 1.2f);
+                    Fx.Burst(tip, Mat.Hex("#FF5C93"), 10, 4f, 0.35f, 0.4f, 1f, "fx_blob");
+                }
+                yield return null;
+            }
+            if (body) body.localScale = bodyScale0;
+            if (caught && p) p.Knock(-dir * 17f);   // yank!
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.28f)
+            {
+                SetTongue(L * (1 - k) / unit);
+                yield return null;
+            }
+            tongue.gameObject.SetActive(false);
+            if (caught)
+            {
+                for (float k = 0; k < 1; k += Time.deltaTime / 0.12f) { visual.localRotation = Quaternion.Euler(-15f * k, 0, 0); yield return null; }
+                Fx.Pop(transform.position + transform.forward * cc.radius + Vector3.up * cc.height * 0.6f, "hit_wham", 1.4f);
+                HurtIfNear(transform.position + transform.forward * cc.radius, 2.6f, slamDmg * 0.5f, 13f);
+                for (float k = 0; k < 1; k += Time.deltaTime / 0.2f) { visual.localRotation = Quaternion.Euler(-15f * (1 - k), 0, 0); yield return null; }
+            }
+            visual.localRotation = Quaternion.identity;
+            yield return new WaitForSeconds(0.3f);
+            attacking = false;
+        }
+
+        /// <summary>Roach: antennae twitch, then three lightning zig-zag dashes ending in a bite.</summary>
+        IEnumerator Skitter(Player t)
+        {
+            attacking = true;
+            nextAttack = Time.time + 2.8f;
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.45f)
+            {
+                if (Stunned) { attacking = false; yield break; }
+                if (t) Face(t.transform.position - transform.position);
+                visual.localRotation = Quaternion.Euler(-10f * k, Mathf.Sin(k * 60f) * 6f, 0);
+                Arms(-40f * Mathf.Abs(Mathf.Sin(k * 30f)));
+                yield return null;
+            }
+            for (int n = 0; n < 3 && t && !Stunned && !Hp.Dead; n++)
+            {
+                Vector3 to = t.transform.position - transform.position; to.y = 0;
+                Vector3 side = Vector3.Cross(Vector3.up, to.normalized) * (n % 2 == 0 ? 1 : -1);
+                Vector3 dir = n == 2 ? to.normalized : (to.normalized + side * 0.8f).normalized;
+                Face(dir); bool hit = false;
+                visual.localRotation = Quaternion.Euler(8f, 0, 0);
+                for (float tm = 0; tm < 0.26f; tm += Time.deltaTime)
+                {
+                    if (cc.enabled) cc.Move(dir * 18f * Time.deltaTime + Vector3.down * 2f * Time.deltaTime);
+                    KeepInRoom();
+                    if (wingL) { float f = Mathf.Sin(Time.time * 60f) * 25f; wingL.localRotation = wingL0 * Quaternion.Euler(0, 0, 20f + f); wingR.localRotation = wingR0 * Quaternion.Euler(0, 0, -20f - f); }
+                    if (Time.frameCount % 2 == 0) Fx.Burst(transform.position + Vector3.up * 0.1f, new Color(0.5f, 0.45f, 0.4f, 0.8f), 2, 2f, 0.4f, 0.4f, 0.5f, "fx_soft");
+                    var p = SewerGame.Instance.Player;
+                    if (!hit && p && !p.Hp.Dead && (p.transform.position - transform.position).sqrMagnitude < (cc.radius + 1.3f) * (cc.radius + 1.3f))
+                    {
+                        hit = true; Arms(-60f);
+                        p.Hp.Hit(slamDmg * 0.45f); p.Knock(dir * 9f);
+                        Fx.Pop(p.transform.position + Vector3.up * 1.6f, "hit_pow", 1.1f);
+                    }
+                    yield return null;
+                }
+                Arms(0);
+                yield return new WaitForSeconds(0.12f);
+            }
+            if (wingL) { wingL.localRotation = wingL0; wingR.localRotation = wingR0; }
+            visual.localRotation = Quaternion.identity;
+            yield return new WaitForSeconds(0.25f);
+            attacking = false;
+        }
+
+        /// <summary>Octopus: plunges its arms into the floor — tentacles burst up wherever you stand (bubbles warn first).</summary>
+        IEnumerator Tentacles(Player t)
+        {
+            attacking = true;
+            nextAttack = Time.time + 3.4f;
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.5f)
+            {
+                if (Stunned) { attacking = false; yield break; }
+                Arms(70f * k);
+                if (body) body.localScale = Vector3.Scale(bodyScale0, new Vector3(1 + 0.1f * k, 1 - 0.15f * k, 1 + 0.1f * k));
+                yield return null;
+            }
+            SewerGame.Instance.Shake(0.15f);
+            int n = kind == Kind.King ? 5 : 4;
+            for (int i = 0; i < n; i++)
+            {
+                var p = SewerGame.Instance.Player;
+                Vector3 at = p ? p.transform.position + Vector3.ProjectOnPlane(Random.insideUnitSphere, Vector3.up) * 0.8f : transform.position + transform.forward * 5f;
+                at = InRoom(at); at.y = transform.position.y;
+                StartCoroutine(TentacleBurst(at));
+                yield return new WaitForSeconds(0.45f);
+            }
+            yield return new WaitForSeconds(0.7f);
+            Arms(0); StartCoroutine(Relax(0.3f));
+            attacking = false;
+        }
+
+        IEnumerator TentacleBurst(Vector3 at)
+        {
+            Color col = SkinColor();
+            for (float tm = 0; tm < 0.65f; tm += Time.deltaTime)
+            {
+                if (Time.frameCount % 3 == 0) Fx.Burst(at + Vector3.up * 0.1f + Random.insideUnitSphere * 0.4f, Color.Lerp(col, Color.white, 0.3f), 3, 2.5f, 0.3f, 0.4f, 1f, "fx_blob");
+                yield return null;
+            }
+            var root = new GameObject("Tentacle").transform;
+            root.position = at; root.rotation = Quaternion.Euler(0, Random.Range(0, 360f), 0);
+            var skin = Mat.Get(col, 0.6f); var suck = Mat.Get(Color.Lerp(col, Color.white, 0.5f), 0.5f);
+            var segs = new Transform[6];
+            for (int j = 0; j < segs.Length; j++)
+            {
+                segs[j] = Geo.Prim(PrimitiveType.Sphere, root, "Seg", new Vector3(0, j * 0.5f, 0), Vector3.one * (0.8f - j * 0.11f), skin).transform;
+                Geo.Prim(PrimitiveType.Sphere, segs[j], "Sucker", new Vector3(0, 0, 0.45f), new Vector3(0.4f, 0.4f, 0.15f), suck);
+            }
+            float sz = 0.8f + scale * 0.2f;
+            Fx.Pop(at + Vector3.up * 1.6f, "hit_wham", 1.1f);
+            DustRing(at, 1.6f);
+            bool hit = false;
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.16f)
+            {
+                root.localScale = Vector3.one * sz * Mathf.Lerp(0.3f, 1f, k);
+                root.position = at + Vector3.down * (1 - k) * 2.5f;
+                var p = SewerGame.Instance.Player;
+                if (!hit && k > 0.3f && p && !p.Hp.Dead)
+                {
+                    Vector3 d = p.transform.position - at; float dy = d.y; d.y = 0;
+                    if (d.magnitude < 1.4f && dy > -0.5f && dy < 2.5f) { hit = true; p.Hp.Hit(slamDmg * 0.6f); p.Knock((d.sqrMagnitude > 0.01f ? d.normalized : Vector3.forward) * 10f); }
+                }
+                yield return null;
+            }
+            for (float tm = 0; tm < 0.8f; tm += Time.deltaTime)
+            {
+                for (int j = 1; j < segs.Length; j++) segs[j].localPosition = new Vector3(Mathf.Sin(Time.time * 6f + j) * 0.13f * j, j * 0.5f, Mathf.Cos(Time.time * 5f + j) * 0.08f * j);
+                yield return null;
+            }
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.3f) { root.position = at + Vector3.down * k * 3f * sz; yield return null; }
+            Object.Destroy(root.gameObject);
+        }
+
+        /// <summary>Octopus: puffs up and squirts ink blobs — they leave dark clouds that slow and sting.</summary>
+        IEnumerator InkSquirt(Player t)
+        {
+            attacking = true;
+            nextAttack = Time.time + 3f;
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.5f)
+            {
+                if (Stunned) { attacking = false; yield break; }
+                if (t) Face(t.transform.position - transform.position);
+                if (body) body.localScale = bodyScale0 * (1 + 0.2f * k + Mathf.Sin(k * 60f) * 0.02f);
+                yield return null;
+            }
+            Color ink = Mat.Hex("#1B1030"), inkB = Mat.Hex("#4A2A6A");
+            Vector3 from = transform.position + Vector3.up * cc.height * 0.55f + transform.forward * cc.radius;
+            for (int i = 0; i < 3; i++)
+            {
+                Vector3 to = (t ? t.transform.position : transform.position + transform.forward * 6f) + (i == 0 ? Vector3.zero : Quaternion.Euler(0, Random.Range(0, 360f), 0) * Vector3.forward * Random.Range(2.5f, 3.5f));
+                to = InRoom(to); to.y = transform.position.y;
+                GooShot.Launch(from, to, ink, slamDmg * 0.35f, 0.6f, 0.65f);
+                Vector3 land = to;
+                StartCoroutine(After(0.6f, () => SporeCloud.Create(land, 2.6f, 5f, 2.5f, ink, inkB, true)));
+                if (body) body.localScale = bodyScale0 * 0.9f;
+                Fx.Burst(from, ink, 8, 4f, 0.4f, 0.4f, 0.5f, "fx_blob");
+                yield return new WaitForSeconds(0.08f);
+                if (body) body.localScale = bodyScale0 * 1.1f;
+                yield return new WaitForSeconds(0.12f);
+            }
+            StartCoroutine(Relax(0.35f));
+            yield return new WaitForSeconds(0.35f);
+            attacking = false;
+        }
+
+        /// <summary>Spider: rears up and shoots three sticky web balls — webs on the floor slow you down.</summary>
+        IEnumerator WebShot(Player t)
+        {
+            attacking = true;
+            nextAttack = Time.time + 2.8f;
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.55f)
+            {
+                if (Stunned) { visual.localRotation = Quaternion.identity; attacking = false; yield break; }
+                if (t) Face(t.transform.position - transform.position);
+                visual.localRotation = Quaternion.Euler(-28f * k, 0, 0);
+                Arms(-50f * k);
+                yield return null;
+            }
+            Color web = Mat.Hex("#F2F2F2");
+            Vector3 from = transform.position + Vector3.up * cc.height * 0.8f + transform.forward * cc.radius;
+            for (int i = 0; i < 3; i++)
+            {
+                Vector3 to = t ? t.transform.position : transform.position + transform.forward * 7f;
+                if (i > 0) to += Vector3.Cross(Vector3.up, transform.forward) * (i == 1 ? -2.8f : 2.8f);
+                to = InRoom(to); to.y = transform.position.y;
+                GooShot.Launch(from, to, web, slamDmg * 0.3f, 0.5f, 0.5f);
+                Vector3 land = to;
+                StartCoroutine(After(0.5f, () => SporeCloud.Create(land, 1.9f, 6f, 0f, web, Mat.Hex("#CFCFE0"), true)));
+                Arms(-50f + (i % 2) * 30f);
+                yield return new WaitForSeconds(0.13f);
+            }
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.3f)
+            {
+                visual.localRotation = Quaternion.Slerp(Quaternion.Euler(-28f, 0, 0), Quaternion.identity, k);
+                Arms(Mathf.Lerp(-50f, 0, k));
+                yield return null;
+            }
+            attacking = false;
+        }
+
+        /// <summary>Bat: wraps its wings, then screeches — rings of sound fly out in a cone and blast you back.</summary>
+        IEnumerator Screech(Player t)
+        {
+            attacking = true;
+            nextAttack = Time.time + 2.6f;
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.5f)
+            {
+                if (Stunned) { attacking = false; yield break; }
+                if (t) Face(t.transform.position - transform.position);
+                Arms(-70f * k);
+                if (body) body.localScale = bodyScale0 * (1 - 0.12f * k);
+                yield return null;
+            }
+            SewerGame.Instance.Shake(0.25f);
+            Fx.Pop(transform.position + Vector3.up * (cc.height + 1.2f), "hit_pow", 1.6f);
+            Vector3 o = transform.position + Vector3.up * cc.height * 0.8f + transform.forward * cc.radius, fwd = transform.forward;
+            var ringM = Mat.Get(Mat.Hex("#E0B3FF"), 0.9f, Mat.Hex("#B46BFF") * 1.2f);
+            var rings = new List<(Transform t, float born)>();
+            bool hit = false; float nextRing = 0;
+            for (float tm = 0; tm < 0.9f; tm += Time.deltaTime)
+            {
+                Arms(45f + Mathf.Sin(tm * 60f) * 10f);
+                if (body) body.localScale = bodyScale0 * (1.12f + Mathf.Sin(tm * 70f) * 0.04f);
+                if (tm > nextRing)
+                {
+                    nextRing = tm + 0.11f;
+                    var r = new GameObject("SoundRing").transform; r.position = o; r.rotation = Quaternion.LookRotation(fwd);
+                    for (int k = 0; k < 12; k++) { float a = k * Mathf.PI / 6f; Geo.Prim(PrimitiveType.Sphere, r, "Dot", new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0) * 0.7f, Vector3.one * 0.16f, ringM); }
+                    rings.Add((r, Time.time));
+                }
+                for (int i = rings.Count - 1; i >= 0; i--)
+                {
+                    float age = Time.time - rings[i].born;
+                    if (age > 0.75f) { Object.Destroy(rings[i].t.gameObject); rings.RemoveAt(i); continue; }
+                    rings[i].t.position = o + fwd * age * 15f;
+                    rings[i].t.localScale = Vector3.one * (1 + age * 4f);
+                }
+                var p = SewerGame.Instance.Player;
+                if (!hit && tm > 0.12f && p && !p.Hp.Dead)
+                {
+                    Vector3 d = p.transform.position + Vector3.up - o;
+                    if (d.magnitude < 11f && Vector3.Dot(d.normalized, fwd) > 0.72f)
+                    { hit = true; p.Hp.Hit(slamDmg * 0.55f); p.Knock(fwd * 15f); Fx.Pop(p.transform.position + Vector3.up * 1.8f, "hit_pow", 1.1f); }
+                }
+                yield return null;
+            }
+            foreach (var r in rings) if (r.t) Object.Destroy(r.t.gameObject);
+            Arms(0); StartCoroutine(Relax(0.3f));
+            yield return new WaitForSeconds(0.3f);
+            attacking = false;
+        }
+
+        /// <summary>Bat: flaps up to the ceiling, hunts you from above (its shadow follows you) and dive-bombs.</summary>
+        IEnumerator Swoop(Player t)
+        {
+            attacking = true;
+            nextAttack = Time.time + 3.4f;
+            Vector3 v0 = visual.localPosition, high = Vector3.up * 6f;
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.6f)
+            {
+                if (Stunned) { attacking = false; yield break; }
+                visual.localPosition = Vector3.Lerp(v0, high, Mathf.SmoothStep(0, 1, k));
+                float f = Mathf.Sin(k * 45f) * 55f;
+                if (wingL) wingL.localRotation = wingL0 * Quaternion.Euler(0, 0, f);
+                if (wingR) wingR.localRotation = wingR0 * Quaternion.Euler(0, 0, -f);
+                if (Time.frameCount % 4 == 0) Fx.Burst(transform.position + Vector3.up * 0.1f, new Color(0.6f, 0.55f, 0.5f, 0.7f), 3, 3f, 0.5f, 0.5f, 0f, "fx_soft");
+                yield return null;
+            }
+            cc.enabled = false;
+            var shadow = Geo.Prim(PrimitiveType.Cylinder, null, "BatShadow", transform.position + Vector3.up * 0.04f, new Vector3(1f, 0.01f, 1f), Mat.Get(new Color(0.05f, 0.03f, 0.08f), 0.1f));
+            for (float tm = 0; tm < 0.8f; tm += Time.deltaTime)
+            {
+                if (t) { Vector3 to = t.transform.position - transform.position; to.y = 0; transform.position += Vector3.ClampMagnitude(to, 11f * Time.deltaTime); Face(to); }
+                transform.position = InRoom(transform.position, 0.44f);
+                shadow.transform.position = transform.position + Vector3.up * 0.04f;
+                shadow.transform.localScale = new Vector3(1f + tm * 2.5f, 0.01f, 1f + tm * 2.5f) * Mathf.Max(1f, scale * 0.6f);
+                float f = Mathf.Sin(tm * 30f) * 40f;
+                if (wingL) wingL.localRotation = wingL0 * Quaternion.Euler(0, 0, f);
+                if (wingR) wingR.localRotation = wingR0 * Quaternion.Euler(0, 0, -f);
+                yield return null;
+            }
+            if (wingL) wingL.localRotation = wingL0 * Quaternion.Euler(0, 0, -60f);
+            if (wingR) wingR.localRotation = wingR0 * Quaternion.Euler(0, 0, 60f);
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.22f)
+            {
+                visual.localPosition = Vector3.Lerp(high, Vector3.zero, k * k);
+                visual.localRotation = Quaternion.Euler(55f * k, 0, 0);
+                yield return null;
+            }
+            Object.Destroy(shadow);
+            SewerGame.Instance.Shake(0.4f);
+            DustRing(transform.position, 2.6f);
+            Fx.Pop(transform.position + Vector3.up * 1.2f, "hit_wham", 1.5f);
+            HurtIfNear(transform.position, 2.5f, slamDmg, 12f);
+            cc.enabled = true;
+            for (float k = 0; k < 1; k += Time.deltaTime / 0.45f)
+            {
+                visual.localRotation = Quaternion.Slerp(Quaternion.Euler(55f, 0, 0), Quaternion.identity, k);
+                yield return null;
+            }
             attacking = false;
         }
 

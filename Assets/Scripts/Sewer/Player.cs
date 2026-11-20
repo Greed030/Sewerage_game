@@ -33,6 +33,12 @@ namespace Sewer
         bool ghosted;
         // climbing / mantling onto ledges
         bool climbing; float climbT, climbDur;
+        // dodge roll & wall jump
+        public float SlowUntil;
+        float rollStart = -10, nextRoll, flipStart = -10, wallJumpLock, wallKickUntil, nextSlideDust;
+        Vector3 rollDir, wallN;
+        const float RollDur = 0.5f, FlipDur = 0.5f;
+        public bool Rolling => Time.time - rollStart < RollDur;
         Vector3 climbFrom, climbUp, climbTo, climbEdge, climbN;
         public bool Climbing => climbing;
         // toxic water
@@ -156,10 +162,13 @@ namespace Sewer
                         (move.sqrMagnitude > 0.1f && Vector3.Dot(move.normalized, bank) > 0.5f && TryClimb(move, 0.6f, 2.2f))))
                     { UpdateClimbAnim(); UpdateInvisVisual(); return; }
                 }
-                if (cc.isGrounded && jumpPressed) yVel = 6.2f;
+                bool rollPressed = kb.leftCtrlKey.wasPressedThisFrame || kb.cKey.wasPressedThisFrame || (gp != null && gp.buttonEast.wasPressedThisFrame);
+                if (rollPressed && cc.isGrounded && !inWater && Time.time > nextRoll) StartRoll(move);
+                if (!cc.isGrounded && jumpPressed && Time.time > wallJumpLock) TryWallJump(move);
+                if (cc.isGrounded && jumpPressed) yVel = Rolling ? 7f : 6.2f;
                 // in the air: pushing into a ledge grabs it
                 if (!cc.isGrounded && move.sqrMagnitude > 0.1f && yVel < 4f && TryClimb(move, 0.3f, 2.2f)) { UpdateClimbAnim(); UpdateInvisVisual(); return; }
-                if ((mouse != null && mouse.leftButton.wasPressedThisFrame) || (gp != null && gp.buttonWest.wasPressedThisFrame))
+                if (!Rolling && ((mouse != null && mouse.leftButton.wasPressedThisFrame) || (gp != null && gp.buttonWest.wasPressedThisFrame)))
                     Attack();
                 if (kb.eKey.wasPressedThisFrame || (mouse != null && mouse.rightButton.wasPressedThisFrame) ||
                     (gp != null && gp.buttonNorth.wasPressedThisFrame))
@@ -167,8 +176,23 @@ namespace Sewer
             }
 
             UpdateWater();
-            float speed = Def.Speed * speedMul * (sprint && !inWater ? 1.5f : 1f) * (inWater ? 0.55f : 1f);
+            float speed = Def.Speed * speedMul * (sprint && !inWater ? 1.5f : 1f) * (inWater ? 0.55f : 1f) * (Time.time < SlowUntil ? 0.45f : 1f);
             Vector3 horiz = move * speed;
+            if (Rolling)
+            {
+                float rk = (Time.time - rollStart) / RollDur;
+                horiz = rollDir * Mathf.Lerp(15f, 5f, rk * rk) + Vector3.ProjectOnPlane(move * speed * 0.3f, rollDir);
+                if (Time.time > nextGhost) { nextGhost = Time.time + 0.06f; Fx.Ghost(transform, Def.Accent, 0.2f); }
+            }
+            if (Time.time < wallKickUntil) { float into = Vector3.Dot(horiz, -wallN); if (into > 0) horiz += wallN * into; }
+            // wall slide: falling while pushing into a wall slows the fall
+            if (!cc.isGrounded && yVel < 0 && move.sqrMagnitude > 0.1f &&
+                Physics.Raycast(transform.position + Vector3.up, move.normalized, out var sw, cc.radius + 0.35f, ClimbMask, QueryTriggerInteraction.Ignore) &&
+                Mathf.Abs(sw.normal.y) < 0.35f && !sw.collider.GetComponentInParent<Enemy>())
+            {
+                yVel = Mathf.Max(yVel, -3.2f);
+                if (Time.time > nextSlideDust) { nextSlideDust = Time.time + 0.08f; Fx.Burst(sw.point, new Color(0.75f, 0.7f, 0.65f, 0.8f), 2, 1f, 0.25f, 0.35f, 0.3f, "fx_soft"); }
+            }
 
             if (Time.time < dashUntil)
             {
@@ -204,6 +228,8 @@ namespace Sewer
                 Anim.VerticalSpeed = yVel;
                 Anim.Sprinting = Keyboard.current != null && Keyboard.current.leftShiftKey.isPressed;
                 Anim.ClimbT = -1;
+                Anim.RollT = Rolling ? (Time.time - rollStart) / RollDur : -1;
+                Anim.FlipT = Time.time - flipStart < FlipDur ? (Time.time - flipStart) / FlipDur : -1;
             }
 
             // checkpoints: every time you reach a deeper level
@@ -384,6 +410,37 @@ namespace Sewer
                 }
             }
             SewerGame.Instance.Shake(0.35f);
+        }
+
+        void StartRoll(Vector3 move)
+        {
+            rollDir = move.sqrMagnitude > 0.01f ? move.normalized : transform.forward;
+            rollStart = Time.time; nextRoll = Time.time + RollDur + 0.2f;
+            Hp.InvulnUntil = Time.time + 0.4f;
+            transform.rotation = Quaternion.LookRotation(rollDir);
+            Fx.Burst(transform.position + Vector3.up * 0.15f, new Color(0.7f, 0.65f, 0.6f, 0.8f), 8, 3f, 0.45f, 0.45f, 0.4f, "fx_soft");
+        }
+
+        /// <summary>Jump off a wall you're touching in the air: kick away from it with a backflip.</summary>
+        bool TryWallJump(Vector3 move)
+        {
+            Vector3 o = transform.position + Vector3.up * 1.0f;
+            Vector3 fwd = transform.forward;
+            foreach (var d in new[] { move.sqrMagnitude > 0.01f ? move.normalized : fwd, fwd, transform.right, -transform.right, -fwd })
+            {
+                if (!Physics.Raycast(o, d, out var h, cc.radius + 0.6f, ClimbMask, QueryTriggerInteraction.Ignore)) continue;
+                Vector3 n = h.normal; if (Vector3.Dot(n, d) > 0) n = -n;
+                if (Mathf.Abs(n.y) > 0.35f || h.collider.GetComponentInParent<Enemy>()) continue;
+                n.y = 0; n.Normalize();
+                yVel = 7.6f; knock = n * 11f; wallN = n;
+                wallKickUntil = Time.time + 0.3f; wallJumpLock = Time.time + 0.22f;
+                transform.rotation = Quaternion.LookRotation(n);
+                flipStart = Time.time;
+                Fx.Burst(h.point, new Color(0.8f, 0.75f, 0.7f, 0.9f), 10, 3.5f, 0.4f, 0.4f, 0.5f, "fx_soft");
+                Fx.Burst(h.point, Def.Accent, 6, 4f, 0.2f, 0.3f, 0f, "fx_star", true);
+                return true;
+            }
+            return false;
         }
 
         public void Knock(Vector3 v) => knock += Vector3.ProjectOnPlane(v, Vector3.up);

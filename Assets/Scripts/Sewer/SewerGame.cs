@@ -29,8 +29,11 @@ namespace Sewer
 
         ThirdPersonCamera cam;
 
-        static readonly string[] BossNames = { "Fat Slug", "Rat Baron", "Pipe Worm", "Mold Mother", "Rusty Crab", "Canal Troll" };
-        static readonly string[] BossColors = { "#7FA33A", "#8A6A5A", "#B5566E", "#5E8C7A", "#B8642F", "#5B6FA8" };
+        // one unique boss per room (11 rooms), easier ones on the upper ring
+        static readonly string[] BossNames = { "Fat Slug", "Rat Baron", "Toxic Toad", "Giant Roach", "Pipe Worm", "Rusty Crab", "Gutter Spider",
+                                               "Mold Mother", "Drain Octopus", "Canal Troll", "Bat Lord" };
+        static readonly string[] BossColors = { "#7FA33A", "#8A6A5A", "#5FB04A", "#7A4A2A", "#B5566E", "#B8642F", "#3A3550",
+                                                "#5E8C7A", "#C2557A", "#5B6FA8", "#5A3F78" };
 
         void Awake()
         {

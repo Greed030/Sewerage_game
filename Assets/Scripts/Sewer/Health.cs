@@ -28,9 +28,10 @@ namespace Sewer
             Current = max;
         }
 
+        public float InvulnUntil;   // dodge-roll i-frames
         public void Hit(float dmg)
         {
-            if (Dead || dmg <= 0) return;
+            if (Dead || dmg <= 0 || Time.time < InvulnUntil) return;
             Current = Mathf.Max(0, Current - dmg);
             flashUntil = Time.time + 0.12f;
             Damaged?.Invoke(dmg);
