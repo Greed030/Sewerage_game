@@ -35,7 +35,8 @@ namespace Sewer
             "UpperLeg_L", "LowerLeg_L", "Foot_L", "UpperLeg_R", "LowerLeg_R", "Foot_R",
             "Fingers1_L", "Fingers2_L", "Thumb1_L", "Thumb2_L", "Fingers1_R", "Fingers2_R", "Thumb1_R", "Thumb2_R",   // optional finger rig
         };
-        public float LeftArmDrop;   // extra degrees the free (left) forearm is lowered while running (per model)
+        public float LeftArmDrop;
+        Transform fingersR; Vector3 palmLocalR;   // extra degrees the free (left) forearm is lowered while running (per model)
         readonly List<(Transform t, Vector3 axis, float angle, bool left)> curls = new();
         Transform hips;
         Vector3 hipsRestLocal, footRestL, footRestR, baseScale;
@@ -130,9 +131,13 @@ namespace Sewer
                         Vector3 palmIn = sd == "_L" ? -Body.right : Body.right;
                         Vector3 axis = Vector3.Cross(dir.normalized, palmIn);
                         if (axis.sqrMagnitude < 1e-6f) continue;
+                        // make sure a positive turn folds the finger INTO the palm, not backwards
+                        if (Vector3.Dot(Quaternion.AngleAxis(15f, axis) * dir.normalized, palmIn) < Vector3.Dot(dir.normalized, palmIn)) axis = -axis;
                         curls.Add((b, Quaternion.Inverse(b.rotation) * axis.normalized, ang, sd == "_L"));
                     }
             if (transform.name.EndsWith("_Own")) LeftArmDrop = 50f;
+            if (Body && bones.TryGetValue("Hand_R", out var hr) && bones.TryGetValue("Fingers1_R", out fingersR))
+                palmLocalR = Quaternion.Inverse(hr.rotation) * Body.right;   // right palm faces the body
             if (Body)
             {
                 if (bones.TryGetValue("Foot_L", out var fl)) footRestL = Body.InverseTransformPoint(fl.position);
@@ -419,7 +424,13 @@ namespace Sewer
             if (dead > 0) dir = Vector3.Slerp(dir, Body.right, dead);
             Vector3 side = Vector3.Cross(dir, Body.right);
             if (side.sqrMagnitude < 0.01f) side = Vector3.Cross(dir, Body.forward);
-            Bat.position = hand.position - dir * 0.07f;
+            Vector3 grip = hand.position;
+            if (fingersR)   // own model with a finger rig: the handle goes through the middle of the closed fist
+            {
+                Vector3 toFingers = fingersR.position - hand.position;
+                grip = hand.position + toFingers * 0.9f + (hand.rotation * palmLocalR) * toFingers.magnitude * 0.55f;
+            }
+            Bat.position = grip - dir * 0.07f;
             Bat.rotation = Quaternion.LookRotation(side.normalized, dir);
             bool active = (swing && swingT > 0.2f && swingT < 0.72f) || slamK > 0.55f || dashK > 0.5f;
             SetTrails(active, (swing && swingT > 0.3f && swingT < 0.66f) || slamK > 0.8f);
