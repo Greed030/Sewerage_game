@@ -36,7 +36,7 @@ namespace Sewer
             "Fingers1_L", "Fingers2_L", "Thumb1_L", "Thumb2_L", "Fingers1_R", "Fingers2_R", "Thumb1_R", "Thumb2_R",   // optional finger rig
         };
         public float LeftArmDrop;
-        Transform fingersR; Vector3 palmLocalR;   // extra degrees the free (left) forearm is lowered while running (per model)
+        Transform gripR, gripTipR;   // markers inside the right fist (own models): the bat handle runs from grip to tip   // extra degrees the free (left) forearm is lowered while running (per model)
         readonly List<(Transform t, Vector3 axis, float angle, bool left)> curls = new();
         Transform hips;
         Vector3 hipsRestLocal, footRestL, footRestR, baseScale;
@@ -136,8 +136,12 @@ namespace Sewer
                         curls.Add((b, Quaternion.Inverse(b.rotation) * axis.normalized, ang, sd == "_L"));
                     }
             if (transform.name.EndsWith("_Own")) LeftArmDrop = 50f;
-            if (Body && bones.TryGetValue("Hand_R", out var hr) && bones.TryGetValue("Fingers1_R", out fingersR))
-                palmLocalR = Quaternion.Inverse(hr.rotation) * Body.right;   // right palm faces the body
+            foreach (var t in GetComponentsInChildren<Transform>(true))
+            {
+                if (t.name.EndsWith("BatGrip_R")) gripR = t;
+                else if (t.name.EndsWith("BatGripTip_R")) gripTipR = t;
+            }
+            if (gripR && gripTipR) curls.RemoveAll(c => !c.left);   // right fist is modelled closed already
             if (Body)
             {
                 if (bones.TryGetValue("Foot_L", out var fl)) footRestL = Body.InverseTransformPoint(fl.position);
@@ -425,10 +429,11 @@ namespace Sewer
             Vector3 side = Vector3.Cross(dir, Body.right);
             if (side.sqrMagnitude < 0.01f) side = Vector3.Cross(dir, Body.forward);
             Vector3 grip = hand.position;
-            if (fingersR)   // own model with a finger rig: the handle goes through the middle of the closed fist
+            if (gripR && gripTipR)   // turn the fist so its hole lines up with the bat, then put the handle through it
             {
-                Vector3 toFingers = fingersR.position - hand.position;
-                grip = hand.position + toFingers * 0.9f + (hand.rotation * palmLocalR) * toFingers.magnitude * 0.55f;
+                Vector3 axis = gripTipR.position - gripR.position;
+                if (axis.sqrMagnitude > 1e-8f) hand.rotation = Quaternion.FromToRotation(axis.normalized, dir) * hand.rotation;
+                grip = gripR.position;
             }
             Bat.position = grip - dir * 0.07f;
             Bat.rotation = Quaternion.LookRotation(side.normalized, dir);
