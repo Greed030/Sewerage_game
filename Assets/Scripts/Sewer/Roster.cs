@@ -39,7 +39,10 @@ namespace Sewer
         /// <summary>Spawns the character model (Resources/Characters/Spike) recolored for this character.</summary>
         public static Transform SpawnModel(CharacterDef def, Transform parent, float targetHeight = 1.85f)
         {
-            var prefab = Resources.Load<GameObject>("Characters/Spike");
+            // a character with its own hand-made model (Resources/Characters/Model_<Name>) uses it as is;
+            // the rest share the base model, restyled by CharacterStyle
+            var own = Resources.Load<GameObject>("Characters/Model_" + def.Name);
+            var prefab = own ? own : Resources.Load<GameObject>("Characters/Spike");
             GameObject inst;
             if (prefab != null) inst = Object.Instantiate(prefab);
             else
@@ -53,9 +56,13 @@ namespace Sewer
             holder.SetParent(parent, false);
             inst.transform.SetParent(holder, false);
 
-            CharacterStyle.Paint(def, inst);
             foreach (var r in inst.GetComponentsInChildren<SkinnedMeshRenderer>()) r.updateWhenOffscreen = true;
-            if (prefab != null) CharacterStyle.Shape(def, inst);
+            if (own) CharacterStyle.PaintOwn(def, inst);
+            else
+            {
+                CharacterStyle.Paint(def, inst);
+                if (prefab != null) CharacterStyle.Shape(def, inst);
+            }
 
             // normalise size and put the real soles on the ground (renderer bounds are padded → the model used to float)
             var bounds = CharacterStyle.LocalBounds(inst, holder);
@@ -65,7 +72,7 @@ namespace Sewer
                 bounds = CharacterStyle.LocalBounds(inst, holder);
                 inst.transform.localPosition -= Vector3.up * bounds.min.y;
             }
-            if (prefab != null) CharacterStyle.Dress(def, inst, holder);
+            if (prefab != null && !own) CharacterStyle.Dress(def, inst, holder);
             return holder;
         }
     }

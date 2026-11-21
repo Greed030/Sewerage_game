@@ -76,6 +76,34 @@ namespace Sewer
             }
         }
 
+        /// <summary>Own baked model: put its colour texture on every material and let it glow softly (dark sewer).</summary>
+        public static void PaintOwn(CharacterDef def, GameObject inst)
+        {
+            var tex = Resources.Load<Texture2D>("Characters/Model_" + def.Name + "_Tex");
+            foreach (var r in inst.GetComponentsInChildren<Renderer>())
+            {
+                var mats = r.materials;
+                foreach (var m in mats)
+                {
+                    if (tex)
+                    {
+                        if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
+                        m.mainTexture = tex;
+                    }
+                    if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
+                    if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
+                    if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.35f);
+                    if (tex && m.HasProperty("_EmissionColor"))
+                    {
+                        m.SetTexture("_EmissionMap", tex);
+                        m.SetColor("_EmissionColor", Color.white * 0.3f);
+                        m.EnableKeyword("_EMISSION");
+                    }
+                }
+                r.materials = mats;
+            }
+        }
+
         // ------------------------------------------------------------------ body shape
         class Shaping { public float Head = 1, Foot = 1, Arm = 1, Hand = 1; public string[] Hide = new string[0]; }
         static readonly Dictionary<Ability, Shaping> Shapes = new()
