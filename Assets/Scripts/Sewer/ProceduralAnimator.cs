@@ -33,7 +33,10 @@ namespace Sewer
             "Hips", "Spine", "Chest", "Neck", "Head",
             "UpperArm_L", "LowerArm_L", "Hand_L", "UpperArm_R", "LowerArm_R", "Hand_R",
             "UpperLeg_L", "LowerLeg_L", "Foot_L", "UpperLeg_R", "LowerLeg_R", "Foot_R",
+            "Fingers1_L", "Fingers2_L", "Thumb1_L", "Thumb2_L", "Fingers1_R", "Fingers2_R", "Thumb1_R", "Thumb2_R",   // optional finger rig
         };
+        public float LeftArmDrop;   // extra degrees the free (left) forearm is lowered while running (per model)
+        readonly List<(Transform t, Vector3 axis, float angle, bool left)> curls = new();
         Transform hips;
         Vector3 hipsRestLocal, footRestL, footRestR, baseScale;
         float k = 1;                           // rig scale vs. the 1.42 m shoulder height the poses are written for
@@ -115,6 +118,21 @@ namespace Sewer
                 foreach (var n in new[] { "UpperLeg_L", "LowerLeg_L", "Foot_L", "UpperLeg_R", "LowerLeg_R", "Foot_R" })
                     if (bones.TryGetValue(n, out var b)) { fwdLocal[b] = Quaternion.Inverse(b.rotation) * Body.forward; if (n.StartsWith("Foot")) footBind[b] = Quaternion.Inverse(Body.rotation) * b.rotation; }
             if (bones.TryGetValue("Hips", out hips)) hipsRestLocal = hips.localPosition;
+            // finger curl axes: rotate each finger bone so its tip folds toward the palm (palm faces the body)
+            if (Body)
+                foreach (var (n, child, ang) in new[] { ("Fingers1", "Fingers2", 80f), ("Fingers2", "", 70f), ("Thumb1", "Thumb2", 35f), ("Thumb2", "", 30f) })
+                    foreach (var sd in new[] { "_L", "_R" })
+                    {
+                        if (!bones.TryGetValue(n + sd, out var b)) continue;
+                        Vector3 dir;
+                        if (child != "" && bones.TryGetValue(child + sd, out var c)) dir = c.position - b.position;
+                        else dir = b.parent ? b.position - b.parent.position : -Body.up;
+                        Vector3 palmIn = sd == "_L" ? -Body.right : Body.right;
+                        Vector3 axis = Vector3.Cross(dir.normalized, palmIn);
+                        if (axis.sqrMagnitude < 1e-6f) continue;
+                        curls.Add((b, Quaternion.Inverse(b.rotation) * axis.normalized, ang, sd == "_L"));
+                    }
+            if (transform.name.EndsWith("_Own")) LeftArmDrop = 50f;
             if (Body)
             {
                 if (bones.TryGetValue("Foot_L", out var fl)) footRestL = Body.InverseTransformPoint(fl.position);
@@ -226,7 +244,7 @@ namespace Sewer
             pose.headYaw = 6f * amp * c;
             pose.grip += new Vector3(0, 0.02f * Mathf.Cos(phase * 2) * amp + 0.006f * breathe, 0.07f * c * amp);  // bat hand swings with the left leg
             pose.lPitch = -12f + 55f * amp * c * (0.6f + 0.4f * runK);   // left arm swings opposite the left leg
-            pose.lElbow = -20f - 75f * runK - 15f * amp;
+            pose.lElbow = -20f - 75f * runK - 15f * amp + LeftArmDrop * runK;
             pose.lZ = -7f;
             // body is lowest at mid-stance of each foot, highest in the flight phase
             float bounce = Sample(BobKeys, cycle) * (0.6f + 0.8f * runBlend) * amp + 0.004f * breathe - 0.03f * runK;
@@ -372,6 +390,16 @@ namespace Sewer
                 if (lastSinR > 0.8f && tr < 0.2f) StepDust(false);
             }
             lastSinL = tl; lastSinR = tr;
+
+            // fingers: the right hand always grips the bat; the left one closes when it joins the swing or grabs a ledge
+            if (curls.Count > 0)
+            {
+                float gripR = 1f, gripL = Mathf.Lerp(0.2f, 1f, pose.twoHands);
+                if (ClimbT >= 0) { gripL = 0.85f; }
+                foreach (var (t, axis, ang, left) in curls)
+                    if (t && rest.TryGetValue(t, out var r0))
+                        t.localRotation = r0 * Quaternion.AngleAxis(ang * (left ? gripL : gripR), axis);
+            }
 
             // somersault: spin the whole rig (and the bat) around the curled-up hips
             if (flipK >= 0 && hips)

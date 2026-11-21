@@ -52,7 +52,7 @@ namespace Sewer
                 inst.GetComponent<Renderer>().sharedMaterial = Mat.Get(def.Accent);
             }
             inst.name = "Model";
-            var holder = new GameObject("ModelRoot").transform;
+            var holder = new GameObject(own ? "ModelRoot_Own" : "ModelRoot").transform;
             holder.SetParent(parent, false);
             inst.transform.SetParent(holder, false);
 
